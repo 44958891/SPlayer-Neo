@@ -23,7 +23,7 @@ export const clearKuwoSession = (): void => saveSessionCookies("kuwo", {});
 /** 2 分钟响应缓存 */
 const DEFAULT_TTL = 2 * 60 * 1000;
 const MAX_ENTRIES = 200;
-const NON_CACHEABLE = new Set(["song_url", "lyric"]);
+const NON_CACHEABLE = new Set(["song_url", "lyric", "comment"]);
 
 interface CacheEntry {
   value: unknown;

@@ -123,6 +123,54 @@ describe("交接响应的主进程竞态保护", () => {
     registerPlayerIpc();
   });
 
+  it.each(["player:load", "player:transitionPrepared"])(
+    "%s来源只回传白名单且不受请求档位证据影响",
+    async (channel) => {
+      mocks.transition.mockResolvedValue(meta);
+      const loadOptions = {
+        meta: { ...options.meta, source: "netease" },
+        playbackSource: {
+          provider: "cache",
+          originProvider: "plugin",
+          pluginId: "actual",
+          url: "secret",
+          path: "secret",
+          pluginManifest: { name: "Current", version: "2.0", keys: "secret" },
+        },
+        qualityProvenance: { provider: "plugin", pluginId: "actual", evidence: "request" },
+      };
+      const result = await (channel === "player:load"
+        ? invoke(channel, "C:/cache/song.bin", loadOptions)
+        : invoke(channel, "slot", "C:/cache/song.bin", 1000, "standard", loadOptions));
+      expect(result).toMatchObject({
+        success: true,
+        data: {
+          detail: {
+            playbackSource: {
+              provider: "cache",
+              originProvider: "plugin",
+              pluginId: "actual",
+              pluginManifest: { name: "Current", version: "2.0" },
+            },
+          },
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain("secret");
+    },
+  );
+
+  it("本地文件没有下载记录时丢弃目录或传入的插件历史", async () => {
+    const result = await invoke("player:load", "C:/local/song.flac", {
+      ...options,
+      playbackSource: { provider: "plugin", pluginId: "stale" },
+    });
+    expect(result).toMatchObject({
+      success: true,
+      data: { detail: { playbackSource: { provider: "local" } } },
+    });
+    expect(JSON.stringify(result)).not.toContain("stale");
+  });
+
   it("本次取链的来源随解码结果返回，不能继承目录中的旧来源", async () => {
     const stale = {
       provider: "official",

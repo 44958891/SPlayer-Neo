@@ -43,6 +43,10 @@ export interface MusicCommentPage {
   limit: number;
   /** 下一页游标 */
   nextCursor?: string;
+  /** 后端明确还有下一页（total 未知时的翻页边界） */
+  hasMore?: boolean;
+  /** 空页原因（no_match = 未找到匹配歌曲） */
+  reason?: "no_match";
 }
 
 /** 评论查询参数 */

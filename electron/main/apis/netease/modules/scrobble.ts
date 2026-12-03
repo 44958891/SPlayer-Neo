@@ -4,10 +4,16 @@
  * 更新网易云听歌排行数据，需要登录态。
  */
 
+import { isNeteaseScrobbleAccepted } from "../../../../../shared/utils/neteaseScrobble";
 import { createOption } from "../core/option";
 import { CLIENT_LOG_DOMAIN } from "../core/config";
 import type { NeteaseModule } from "../core/types";
 
+/**
+ * 顺序提交原版日志，拒绝或轮次过期即停止
+ * @param query - 打卡参数与可选轮次校验
+ * @param request - 已带有限传输重试的请求函数
+ */
 const scrobble: NeteaseModule = async (query, request) => {
   let cookie: string | Record<string, string> = query.cookie || "";
   if (typeof cookie === "object") {
@@ -23,7 +29,7 @@ const scrobble: NeteaseModule = async (query, request) => {
     return { status: 400, body: { code: 400, msg: "缺少有效的资源 ID" }, cookie: [] };
   }
   const playTime = Number(query.time);
-  if (Number.isNaN(playTime) || playTime <= 0) {
+  if (!Number.isFinite(playTime) || playTime <= 0) {
     return { status: 400, body: { code: 400, msg: "缺少有效的播放时长" }, cookie: [] };
   }
 
@@ -85,11 +91,15 @@ const scrobble: NeteaseModule = async (query, request) => {
   const option = createOption(query, "eapi");
   option.domain = CLIENT_LOG_DOMAIN;
 
+  const isCurrent =
+    typeof query.isCurrent === "function" ? (query.isCurrent as () => boolean) : () => true;
+  if (!isCurrent()) return { status: 409, body: { code: 409 }, cookie: [] };
   const startplay = await request("/api/feedback/weblog", startplayData, option);
+  if (!isNeteaseScrobbleAccepted(startplay) || !isCurrent()) {
+    return { status: 502, body: { code: 502, msg: "原版日志上报失败" }, cookie: [] };
+  }
   const play = await request("/api/feedback/weblog", playData, option);
-  const succeeded = [startplay, play].every(
-    ({ body }) => body?.code === 200 || body?.data === "success",
-  );
+  const succeeded = isNeteaseScrobbleAccepted(play);
 
   return {
     status: succeeded ? 200 : 502,

@@ -1,6 +1,62 @@
 // @vitest-environment node
 import Database from "better-sqlite3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("better-sqlite3", () => ({
+  default: class {
+    connection: DatabaseSync;
+    /** 使用内置 SQLite 隔离 Electron 原生模块 ABI
+     * @param file - 测试数据库路径
+     */
+    constructor(file: string) {
+      this.connection = new DatabaseSync(file);
+    }
+    /** 执行测试建表语句
+     * @param sql - SQL 文本
+     */
+    exec(sql: string) {
+      this.connection.exec(sql);
+    }
+    /** 准备查询
+     * @param sql - SQL 文本
+     * @returns SQLite 语句
+     */
+    prepare(sql: string) {
+      return this.connection.prepare(sql);
+    }
+    /** 读取或设置 schema 版本
+     * @param sql - PRAGMA 表达式
+     * @param options - 标量读取选项
+     * @returns 标量或行集
+     */
+    pragma(sql: string, options?: { simple?: boolean }) {
+      const stmt = this.connection.prepare(`PRAGMA ${sql}`);
+      if (options?.simple) return Object.values(stmt.get()!)[0];
+      return stmt.all();
+    }
+    /** 在测试事务中执行迁移
+     * @param callback - 迁移操作
+     * @returns 事务执行器
+     */
+    transaction(callback: () => void) {
+      return () => {
+        this.connection.exec("BEGIN");
+        try {
+          callback();
+          this.connection.exec("COMMIT");
+        } catch (error) {
+          this.connection.exec("ROLLBACK");
+          throw error;
+        }
+      };
+    }
+    /** 关闭测试数据库 */
+    close() {
+      this.connection.close();
+    }
+  },
+}));
 import { migrate } from "./migration";
 
 /** v6 形态的 download_tasks（无 quality_selection 列） */
@@ -38,13 +94,13 @@ describe("数据库迁移 v6 → v9", () => {
       (c) => c.name,
     );
     expect(cols).toContain("quality_selection");
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
   });
 
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
   });
 
   it("v8 迁移补齐升级参数三列且旧数据保留", () => {
@@ -108,7 +164,7 @@ describe("数据库迁移 v7 → v9", () => {
     expect(cols).toEqual(
       expect.arrayContaining(["target_dir", "replace_source_path", "min_level"]),
     );
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     const row = db
       .prepare("SELECT quality_selection, target_dir FROM download_tasks WHERE task_id = 't7'")
       .get() as { quality_selection: string; target_dir: string | null };
@@ -155,7 +211,7 @@ describe("数据库迁移 v8 → v9", () => {
 
   it("新建 playlist_favorites 表和索引并直升 v9，旧表旧数据原样保留", () => {
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     const tableRow = db
       .prepare(
         "SELECT type FROM sqlite_master WHERE type = 'table' AND name = 'playlist_favorites'",
@@ -188,6 +244,6 @@ describe("数据库迁移 v8 → v9", () => {
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
   });
 });

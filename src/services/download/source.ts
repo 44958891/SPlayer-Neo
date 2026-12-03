@@ -81,7 +81,7 @@ export const resolveDownloadSource = async (
   if (res.isTrial) return { ok: false, errorCode: ErrorCode.NETEASE_TRIAL_DISABLED };
   const provenance = validateQualityProvenance(res.qualityProvenance);
   if (!qualityDeclarationMeets(target, provenance))
-    return { ok: false, errorCode: ErrorCode.DOWNLOAD_QUALITY_NOT_MET };
+    return { ok: false, errorCode: ErrorCode.DOWNLOAD_QUALITY_UNCONFIRMED };
   return {
     ok: true,
     url: res.url,

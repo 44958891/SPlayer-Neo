@@ -11,6 +11,7 @@ import { registerHotkeyIpc } from "./hotkey";
 import { registerThemeIpc } from "./theme";
 import { registerStreamingIpc } from "./streaming";
 import { registerLastfmIpc } from "./lastfm";
+import { registerNeteaseScrobbleIpc } from "./neteaseScrobble";
 import { registerCacheIpc } from "./cache";
 import { registerDownloadIpc } from "./download";
 import { registerExternalApiIpc } from "./externalApi";
@@ -44,6 +45,7 @@ export const registerIpcHandlers = (): void => {
   registerPlaylistIpc();
   registerRecognitionIpc();
   registerLastfmIpc();
+  registerNeteaseScrobbleIpc();
   registerCacheIpc();
   registerDownloadIpc();
   registerExternalApiIpc();

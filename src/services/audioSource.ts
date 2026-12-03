@@ -1,6 +1,6 @@
-import type { Track, TrackSource } from "@shared/types/player";
+import type { PlaybackSourceInfo, Track, TrackSource } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
-import type { PluginQuality } from "@shared/types/plugin";
+import type { PluginQuality, SourceCapability } from "@shared/types/plugin";
 import type { DownloadTrackIdentity } from "@shared/types/download";
 import type {
   PlatformQualityOption,
@@ -9,11 +9,13 @@ import type {
 } from "@shared/types/quality";
 import { buildHealthKey, isTimeoutMessage, type PluginHealthEntry } from "@shared/utils/audioProbe";
 import {
+  declaredQualitySupports,
   findPlatformQuality,
   normalizeStoredQualitySelection,
   resolvePlatformQuality,
 } from "@shared/utils/platformQuality";
 import { provenanceFromPlugin, validateQualityProvenance } from "@shared/utils/qualityProvenance";
+import { createPlaybackSourceInfo } from "@shared/utils/playbackSource";
 import { qualityDeclarationMeets } from "@shared/utils/downloadQuality";
 import { qualityMeets, qualityRank, type QualityLevel } from "@/utils/quality";
 import { streamingSourceForTrack } from "@shared/utils/streamingSource";
@@ -81,6 +83,12 @@ export interface ResolveTrackSourceOptions {
   qualitySelection?: string;
   /** 是否静默解析 */
   silent?: boolean;
+  /**
+   * 插件发生全局性权限/额度失败（登录态失效、限流）时逐个回调
+   * 普通点播逐档重试的调用方据此把这些插件并入后续档位的 skipPluginIds；
+   * VIP 单曲与网络/服务端类失败不回调，避免误杀可降档的插件
+   */
+  onPluginBlocked?: (pluginId: string, errorCode: ErrorCode) => void;
 }
 
 /**
@@ -120,6 +128,108 @@ const isOnlinePlatform = (source: TrackSource): source is Platform =>
   source === "kugou" ||
   source === "kuwo" ||
   source === "migu";
+
+/** 插件取链错误的归一分类 */
+interface PluginErrorClass {
+  /** 供既有 ErrorCode 提示链路直接使用的错误码 */
+  errorCode: ErrorCode;
+  /** 全局性失败（登录态/额度限流）：同轮逐档重试无需再请求该插件 */
+  global: boolean;
+}
+
+/** 插件侧分类出的具体失败码：汇总展示时优先于官方笼统错误透出 */
+const PLUGIN_CLASSIFIED_CODES: ReadonlySet<ErrorCode> = new Set([
+  ErrorCode.PLUGIN_ACCESS_DENIED,
+  ErrorCode.PLUGIN_RATE_LIMITED,
+  ErrorCode.PLUGIN_QUALITY_UNSUPPORTED,
+]);
+
+/**
+ * 按插件报错文本归一错误分类
+ *
+ * 跨 IPC 后插件侧结构化 code 丢失，只能按文本识别；只匹配明确的
+ * 权限/额度/档位不支持信号。VIP 单曲与服务端 5xx 保持通用失败：
+ * 前者低档可能可播，后者不是权限问题，都不拉黑插件
+ * @param message - 原始错误文本（仅用于分类，不外传不落表原文）
+ * @returns 错误码与是否全局性失败
+ */
+const classifyPluginError = (message: string): PluginErrorClass => {
+  if (isTimeoutMessage(message)) return { errorCode: ErrorCode.NETWORK_TIMEOUT, global: false };
+  if (
+    /is not declared by source|quality selection is no longer supported|GZ_QUALITY_DIFFERENT|不支持.{0,8}(?:音质|档|品质)|(?:音质|档|品质).{0,8}不支持|unsupported quality|quality (?:is )?not support/i.test(
+      message,
+    )
+  ) {
+    return { errorCode: ErrorCode.PLUGIN_QUALITY_UNSUPPORTED, global: false };
+  }
+  if (
+    /无权限|权限不足|没有权限|无权(?:使用|访问|调用)|未授权|授权(?:失败|已?过期)|(?:该|此)?接口权限|access denied|forbidden|permission denied|未登录|请先登录|需要登录|登录(?:已)?(?:失效|过期)|unauthorized|login (?:required|expired)|(?:^|[^\d])401(?:[^\d]|$)|(?:cookie|credential|凭证|令牌|token)[^.;\n]{0,24}(?:expired|invalid|失效|过期|无效)|(?:expired|invalid|失效|过期|无效)[^.;\n]{0,24}(?:cookie|credential|凭证|令牌|token)/i.test(
+      message,
+    )
+  ) {
+    return { errorCode: ErrorCode.PLUGIN_ACCESS_DENIED, global: true };
+  }
+  if (
+    /(?:^|[^\d])429(?:[^\d]|$)|请求过于?频繁|频率限制|限流|额度|配额|quota|rate limit|too many requests/i.test(
+      message,
+    )
+  ) {
+    return { errorCode: ErrorCode.PLUGIN_RATE_LIMITED, global: true };
+  }
+  return { errorCode: ErrorCode.URL_RESOLVE_FAILED, global: false };
+};
+
+/**
+ * 全部候选失败时归一失败原因
+ *
+ * 优先级：全部明确不支持档 > 任一权限失效 > 任一额度限流 > 全部超时 > 通用失败；
+ * 权限与档位失败混排时归一为权限码（全局拉黑回调已单独逐个发出，
+ * 未被拉黑的低档候选交由调用方逐档重试）
+ * @param classes - 各候选的错误分类
+ * @returns 聚合后的错误码
+ */
+const aggregatePluginFailure = (classes: readonly PluginErrorClass[]): ErrorCode => {
+  if (classes.length === 0) return ErrorCode.URL_RESOLVE_FAILED;
+  if (classes.every((cls) => cls.errorCode === ErrorCode.PLUGIN_QUALITY_UNSUPPORTED))
+    return ErrorCode.PLUGIN_QUALITY_UNSUPPORTED;
+  if (classes.some((cls) => cls.global && cls.errorCode === ErrorCode.PLUGIN_ACCESS_DENIED))
+    return ErrorCode.PLUGIN_ACCESS_DENIED;
+  if (classes.some((cls) => cls.errorCode === ErrorCode.PLUGIN_RATE_LIMITED))
+    return ErrorCode.PLUGIN_RATE_LIMITED;
+  if (classes.every((cls) => cls.errorCode === ErrorCode.NETWORK_TIMEOUT))
+    return ErrorCode.NETWORK_TIMEOUT;
+  return ErrorCode.URL_RESOLVE_FAILED;
+};
+
+/**
+ * 判断插件能力声明是否明确排除目标档位
+ *
+ * 仅对显式声明过的 qualities / nativeQualities 判定；声明缺省（旧脚本）视为
+ * 可能支持，保持放行，避免把未声明的可支持候选误过滤
+ * @param cap - 插件在对应来源上的能力声明
+ * @param option - 目标平台音质选项（复用共享选项目录）
+ * @returns 是否未被声明明确排除
+ */
+const declaresTargetSupport = (
+  cap: SourceCapability | undefined,
+  option: PlatformQualityOption,
+): boolean => {
+  const native = cap?.nativeQualities;
+  if (native?.length && !declaredQualitySupports(option, native)) return false;
+  const levels = cap?.qualities;
+  if (levels?.length && !levels.includes(option.level)) return false;
+  return true;
+};
+
+/**
+ * 体检表落表前清洗错误文本
+ *
+ * 插件报错可能拼接上游直链或带密钥的完整 URL，落表只保留类别信息
+ * @param message - 原始错误文本
+ * @returns 去除 URL 并截断后的文本
+ */
+const sanitizeHealthMessage = (message: string): string =>
+  message.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 200);
 
 /**
  * 派生缓存键
@@ -222,7 +332,7 @@ export const resolveByPlugin = async (
         : fail(ErrorCode.URL_RESOLVE_FAILED);
     } catch (err) {
       console.warn("[plugin] resolveUrl failed", origin.pluginId, err);
-      return fail(ErrorCode.URL_RESOLVE_FAILED);
+      return fail(classifyPluginError(err instanceof Error ? err.message : String(err)).errorCode);
     }
   }
   if (!isOnlinePlatform(track.source)) return fail(ErrorCode.URL_RESOLVE_FAILED);
@@ -319,6 +429,7 @@ export const resolveByPlugin = async (
  * @param skipPluginIds - 要跳过的插件 ID
  * @param probe - 是否启用 URL 预探针（下载/升级场景建议开启；播放场景可关）
  * @param qualitySelection - 当前平台的具体音质选择标识，随请求透传给插件
+ * @param onPluginBlocked - 全局权限/额度失败插件逐个回调，供调用方逐档重试时跳过
  */
 export const resolveByPluginBest = async (
   track: Track,
@@ -326,6 +437,7 @@ export const resolveByPluginBest = async (
   skipPluginIds: readonly string[] = [],
   probe = false,
   qualitySelection?: string,
+  onPluginBlocked?: (pluginId: string, errorCode: ErrorCode) => void,
 ): Promise<OnlineResolveResult> => {
   const fail = (errorCode: ErrorCode): OnlineResolveResult => ({ ok: false, errorCode });
   if (!isOnlinePlatform(track.source)) return fail(ErrorCode.URL_RESOLVE_FAILED);
@@ -333,13 +445,24 @@ export const resolveByPluginBest = async (
   if (!pluginSource) return fail(ErrorCode.URL_RESOLVE_FAILED);
   const skip = new Set(skipPluginIds);
   const plugins = usePluginsStore();
-  const candidates = plugins.list.filter(
+  const explicitOption = qualitySelection ? findPlatformQuality(qualitySelection) : undefined;
+  const available = plugins.list.filter(
     (info) =>
       !skip.has(info.manifest.id) &&
       info.enabled &&
       info.status.state === "ready" &&
       info.status.sources[pluginSource]?.actions.includes("musicUrl"),
   );
+  // 能力预过滤：仅显式具体选择生效，声明缺省（旧脚本）一律放行，不误杀可支持候选
+  const candidates = explicitOption
+    ? available.filter((info) => {
+        if (info.status.state !== "ready") return false;
+        return declaresTargetSupport(info.status.sources[pluginSource], explicitOption);
+      })
+    : available;
+  // 候选全部明确声明不含目标档：不发起必败请求，直接交由调用方尝试更低档位
+  if (available.length > 0 && candidates.length === 0)
+    return fail(ErrorCode.PLUGIN_QUALITY_UNSUPPORTED);
   if (candidates.length === 0) return fail(ErrorCode.NO_PLUGIN_AVAILABLE);
   // 体检登记表：跳过该（脚本 × 源 × 档 × 曲目）近期硬失败的组合，避免重复无效请求
   // 键必须带曲目：无版权/无链接类硬失败是单曲级的，不带会把"某首歌拿不到"误记成插件整体不可用
@@ -472,13 +595,23 @@ export const resolveByPluginBest = async (
   };
 
   // 并发请求全部候选插件，任一失败不影响其余
+  /** 各候选的失败分类，供全部失败时归一原因码 */
+  const failClasses: PluginErrorClass[] = [];
   const settled = await Promise.all(
     healthyCandidates.map(async (plugin) => {
       const res = await resolveOnce(plugin);
       if ("error" in res) {
-        // 超时类为软失败：不落表，下次照常尝试；其余硬失败落表
+        const cls = classifyPluginError(res.error);
+        failClasses.push(cls);
+        // 全局权限/额度失败即时回调，供调用方逐档重试时跳过该插件
+        if (cls.global) onPluginBlocked?.(plugin.manifest.id, cls.errorCode);
+        // 超时类为软失败：不落表，下次照常尝试；其余硬失败落表（原文含上游 URL，先清洗）
         if (!isTimeoutMessage(res.error)) {
-          void reportHealth(plugin.manifest.id, { ok: false, hard: true, message: res.error });
+          void reportHealth(plugin.manifest.id, {
+            ok: false,
+            hard: true,
+            message: sanitizeHealthMessage(res.error),
+          });
         }
         console.warn("[plugin] resolveUrl failed", plugin.manifest.id, res.error);
         return null;
@@ -494,7 +627,7 @@ export const resolveByPluginBest = async (
     }),
   );
   const hits = settled.filter((item): item is NonNullable<typeof item> => item !== null);
-  if (hits.length === 0) return fail(ErrorCode.URL_RESOLVE_FAILED);
+  if (hits.length === 0) return fail(aggregatePluginFailure(failClasses));
   // 取声明档位最高者；档位未知按最低计，同档位保持候选顺序（稳定）
   hits.sort((a, b) => {
     const rankA = a.level ? qualityRank(a.level) : -1;
@@ -503,7 +636,6 @@ export const resolveByPluginBest = async (
   });
   /** 显式选择下参与采用的候选池；已知低于物理下限的回执不再冒充成功 */
   let pool = hits;
-  const explicitOption = qualitySelection ? findPlatformQuality(qualitySelection) : undefined;
   if (explicitOption) {
     // 与共享校验同一物理下限口径：品牌档看最低规格，空间等声明类专档不做档位排名
     const physicalFloor =
@@ -729,6 +861,7 @@ const resolveOnlineUrl = async (
     options.skipPluginIds ?? [],
     false,
     selectionOption?.id,
+    options.onPluginBlocked,
   );
   if (officialFallback) {
     // 官方只是降档拿到了直链：插件承诺更高档位才替换，否则保留可播的官方结果
@@ -753,6 +886,11 @@ const resolveOnlineUrl = async (
     return { ok: true, url: trialUrl, isTrial: true, provider: "trial" };
   }
   if (trialUrl) return { ok: false, errorCode: ErrorCode.NETEASE_TRIAL_DISABLED };
+  // 插件分类出的具体失败（权限/限流/档位不支持）比官方笼统错误更可行动，优先透出；
+  // 插件仅通用失败时保留官方单曲级结论
+  if (!pluginResolved.ok && PLUGIN_CLASSIFIED_CODES.has(pluginResolved.errorCode)) {
+    return pluginResolved;
+  }
   if (officialErrorCode) return { ok: false, errorCode: officialErrorCode };
   return pluginResolved;
 };
@@ -763,6 +901,10 @@ const resolveOnlineUrl = async (
  * - cacheRequest 存在时表示尚未缓存，调用方应在合适时机（如播放达到阈值后）触发它
  */
 export interface ResolvedTrackSource {
+  /** 仅含白名单字段的本次实际来源 */
+  playbackSource?: PlaybackSourceInfo;
+  /** 缓存回读身份，用于预载下载完成后核对真实文件来源 */
+  cacheKey?: string;
   source: string;
   fromCache: boolean;
   provider: "local" | "download" | "cache" | "streaming" | "official" | "plugin" | "trial";
@@ -801,7 +943,7 @@ const reportLoadError = (err: ErrorCode | string, options: ResolveTrackSourceOpt
  * @param options - 错误提示、流媒体会话及在线来源重试选项
  * @returns 本地路径或远端地址及缓存入口，无法解析时返回 null
  */
-export const resolveTrackSource = async (
+const resolveTrackSourceInternal = async (
   track: Track,
   options: ResolveTrackSourceOptions = {},
 ): Promise<ResolvedTrackSource | null> => {
@@ -917,6 +1059,7 @@ export const resolveTrackSource = async (
       };
       if (cacheEnabled && settings.system.cache.songCache.cacheStreaming) {
         // 缓存下载用独立 PlaySessionId
+        result.cacheKey = cacheKey!;
         result.cacheRequest = async (preloadId, signal) => {
           try {
             if (signal?.aborted) return null;
@@ -959,6 +1102,7 @@ export const resolveTrackSource = async (
         // 来源信息随缓存文件落盘，再次命中缓存时仍能展示档位依据
         const fetchSong = window.api.cache.song.fetch;
         const provenance = resolved.qualityProvenance;
+        result.cacheKey = cacheKey!;
         result.cacheRequest = async (preloadId, signal) => {
           if (signal?.aborted) return null;
           return fetchSong(cacheKey, track.source, url, preloadId, provenance);
@@ -971,4 +1115,32 @@ export const resolveTrackSource = async (
     }
   }
   return null;
+};
+
+/**
+ * 由实际解析结果构造白名单来源，不从曲目目录或档位可信度推断提供者
+ * @param track - 要播放的歌曲
+ * @param options - 本次解析策略
+ * @returns 本次音源与当前可确认的插件信息
+ */
+export const resolveTrackSource = async (
+  track: Track,
+  options: ResolveTrackSourceOptions = {},
+): Promise<ResolvedTrackSource | null> => {
+  const resolved = await resolveTrackSourceInternal(track, options);
+  if (!resolved) return null;
+  const provider = resolved.provider === "trial" ? "official" : resolved.provider;
+  const pluginId = resolved.pluginId ?? resolved.qualityProvenance?.pluginId;
+  const manifest = pluginId
+    ? usePluginsStore().list.find((plugin) => plugin.manifest.id === pluginId)?.manifest
+    : undefined;
+  return {
+    ...resolved,
+    playbackSource: createPlaybackSourceInfo(
+      provider,
+      resolved.qualityProvenance,
+      pluginId,
+      manifest,
+    ),
+  };
 };

@@ -24,6 +24,7 @@ import {
 import { HotkeyApi } from "@shared/types/hotkey";
 import { StreamingApi } from "@shared/types/streaming";
 import { RecognitionApi } from "@shared/types/recognition";
+import type { NeteaseScrobbleApi } from "@shared/types/neteaseScrobble";
 import { LastfmApi } from "@shared/types/lastfm";
 import { IpcResponse } from "@shared/types/player";
 import { StatsApi } from "@shared/types/stats";
@@ -133,6 +134,7 @@ declare global {
       streaming: StreamingApi;
       recognition: RecognitionApi;
       lastfm: LastfmApi;
+      neteaseScrobble: NeteaseScrobbleApi;
       externalApi: {
         restart: () => Promise<ExternalApiStatus>;
         getStatus: () => Promise<ExternalApiStatus>;

@@ -64,6 +64,23 @@ describe("当前播放音质状态", () => {
     expect(media.detail).toBeNull();
   });
 
+  it("实际来源仅由成功加载详情提交，同曲元数据更新保留而重新加载清空", () => {
+    const media = useMediaStore();
+    const playbackSource = {
+      provider: "cache" as const,
+      originProvider: "plugin" as const,
+      pluginId: "actual",
+    };
+    media.setTrack(track);
+    expect(media.playbackSource).toBeUndefined();
+    media.enrichTrack({ duration: 1000 }, { ...detail, playbackSource });
+    expect(media.playbackSource).toEqual(playbackSource);
+    media.setTrack({ ...track, favorite: true });
+    expect(media.playbackSource).toEqual(playbackSource);
+    media.setTrack(track, null);
+    expect(media.playbackSource).toBeUndefined();
+  });
+
   it("本次实测参数覆盖目录声明，未知新音源清除旧来源", () => {
     const media = useMediaStore();
     media.setTrack(track, detail);

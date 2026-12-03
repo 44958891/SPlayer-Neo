@@ -1,6 +1,13 @@
+import { createHash } from "node:crypto";
 import type { PlaybackContext, Track } from "@shared/types/player";
 import type { NeteaseScrobbleMode } from "@shared/types/settings";
+import type {
+  NeteaseScrobbleStatus,
+  NeteaseScrobbleState,
+  NeteaseScrobbleReason,
+} from "@shared/types/neteaseScrobble";
 import {
+  isNeteaseScrobbleAccepted,
   neteaseScrobbleThresholdMs,
   toNeteaseScrobbleTrack,
   type NeteaseScrobbleTrack,
@@ -8,73 +15,161 @@ import {
 import { store } from "@main/store";
 import { callNetease, getNeteaseCookies } from "@main/apis/netease";
 import { neteaseLog } from "@main/utils/logger";
+import { broadcast } from "@main/utils/broadcast";
 import { createPlayProgress } from "@main/services/playProgress";
 
 let current: NeteaseScrobbleTrack | null = null;
-/** 上一次收到的源时间位置 */
 let lastPositionMs = 0;
-/** 当前播放轮次，用于丢弃旧请求回包 */
 let cycleId = 0;
-
-/** 是否看起来是网易云登录态 */
-const isLoggedIn = (): boolean => Boolean(getNeteaseCookies().MUSIC_U);
-
-/** 听歌打卡是否启用 */
-const isScrobbleEnabled = (): boolean => Boolean(store.get("system.neteaseScrobbleEnabled"));
-
-/** 当前配置启用的上报接口 */
-const scrobbleApi = (): string => {
-  const mode = (store.get("system.neteaseScrobbleMode") || "ncbl") as NeteaseScrobbleMode;
-  return mode === "ncbl" ? "scrobble_v1" : "scrobble";
+let playing = false;
+let ended = false;
+let account = "";
+let active = false;
+let activeMode: NeteaseScrobbleMode = "ncbl";
+let status: NeteaseScrobbleStatus = {
+  state: "notEnabled",
+  mode: "ncbl",
+  at: 0,
+  reason: "disabled",
 };
 
-/** 检查接口业务码 */
-const ensureScrobbleOk = (api: string, res: { body: any }): void => {
-  if (res.body?.code === 200 || res.body?.data === "success") return;
-  const msg = res.body?.msg || res.body?.message || JSON.stringify(res.body);
-  throw new Error(`${api}: ${msg}`);
+/** 读取当前接口模式 */
+const mode = (): NeteaseScrobbleMode =>
+  store.get("system.neteaseScrobbleMode") === "legacy" ? "legacy" : "ncbl";
+/** 读取打卡开关 */
+const enabled = (): boolean => Boolean(store.get("system.neteaseScrobbleEnabled"));
+/**
+ * 生成仅在主进程内使用的会话标识
+ * @param cookies - 登录快照
+ */
+const accountOf = (cookies: Record<string, string>): string =>
+  cookies.MUSIC_U ? createHash("sha256").update(cookies.MUSIC_U).digest("hex") : "";
+
+/** 返回不含曲目或账号信息的状态快照 */
+const snapshot = (): NeteaseScrobbleStatus => ({
+  ...status,
+  ...(current
+    ? {
+        elapsedMs: progress.elapsedMs(),
+        thresholdMs: neteaseScrobbleThresholdMs(current.durationSec),
+      }
+    : {}),
+});
+
+/**
+ * 仅在低频状态转换时推送累计时长快照
+ * @param state - 打卡状态
+ * @param reason - 固定脱敏原因
+ */
+const publish = (state: NeteaseScrobbleState, reason: NeteaseScrobbleReason): void => {
+  const nextMode = mode();
+  if (status.state === state && status.reason === reason && status.mode === nextMode && status.at)
+    return;
+  status = { state, reason, mode: nextMode, at: Date.now() };
+  broadcast("neteaseScrobble:status", snapshot());
 };
 
-/** 达标提交一次打卡（登录态判定在此，关着开关由 shouldFire 拦截） */
+/** 同步资格与账号边界，账号变化后从零累计 */
+const syncEligibility = (): boolean => {
+  const nextAccount = accountOf(getNeteaseCookies());
+  const nextActive = enabled();
+  const nextMode = mode();
+  const changed = nextAccount !== account;
+  if (changed || nextActive !== active || nextMode !== activeMode) {
+    active = nextActive;
+    activeMode = nextMode;
+    account = nextAccount;
+    cycleId++;
+    progress.reset();
+    if (!ended && active && nextAccount) progress.load(current?.durationSec ?? 0, current, playing);
+  }
+  if (!enabled()) {
+    publish("notEnabled", "disabled");
+    return false;
+  }
+  if (!account) {
+    publish("notLoggedIn", "login");
+    return false;
+  }
+  if (!current) {
+    publish("ineligible", "track");
+    return false;
+  }
+  if (
+    changed ||
+    status.state === "notEnabled" ||
+    status.state === "notLoggedIn" ||
+    status.state === "ineligible" ||
+    status.mode !== mode()
+  ) {
+    publish("waiting", changed ? "accountChanged" : "listening");
+  }
+  return true;
+};
+
+/**
+ * 达标提交；传输层有限重试耗尽后，等下一轮重新收听
+ * @param track - 当前轮次元数据
+ * @param playedMs - 累计实际播放时长
+ */
 const submit = (track: NeteaseScrobbleTrack, playedMs: number): void => {
-  if (!isLoggedIn()) return;
-  const requestCycleId = cycleId;
-  const playedSec = Math.max(1, Math.min(track.durationSec, Math.round(playedMs / 1000)));
-  const api = scrobbleApi();
-  callNetease(api, {
+  const requestCycle = cycleId;
+  const requestAccount = account;
+  const requestMode = mode();
+  const cookies = getNeteaseCookies();
+  /** 校验异步阶段仍属于原账号与轮次 */
+  const isCurrent = (): boolean =>
+    requestCycle === cycleId &&
+    requestAccount === accountOf(getNeteaseCookies()) &&
+    enabled() &&
+    requestMode === mode();
+  if (!isCurrent()) return;
+  publish("submitting", "listening");
+  const api = requestMode === "ncbl" ? "scrobble_v1" : "scrobble";
+  void callNetease(api, {
     id: track.id,
     sourceid: track.sourceId,
     source: track.sourceType,
     sourceType: track.sourceType,
     resourceType: track.resourceType,
-    time: playedSec,
+    time: Math.max(1, Math.min(track.durationSec, Math.round(playedMs / 1000))),
     total: track.durationSec,
     name: track.title,
     artist: track.artist,
     bitrate: track.bitrate,
     level: track.level,
     fee: track.fee,
+    cookie: cookies,
+    isCurrent,
   })
     .then((res) => {
-      ensureScrobbleOk(api, res);
-      if (requestCycleId === cycleId) neteaseLog.debug(`听歌打卡(${api}): ${track.title}`);
+      if (!isCurrent()) return;
+      if (isNeteaseScrobbleAccepted(res)) {
+        publish("accepted", "accepted");
+        neteaseLog.info(`听歌打卡(${api}): 接口已接受`);
+      } else {
+        publish("failed", "rejected");
+        neteaseLog.warn(`听歌打卡(${api}): 接口未接受`);
+      }
     })
-    .catch((err) => {
-      if (requestCycleId === cycleId) neteaseLog.warn(`听歌打卡失败(${api}):`, err);
+    .catch(() => {
+      if (!isCurrent()) return;
+      publish("failed", "transport");
+      neteaseLog.warn(`听歌打卡(${api}): 请求失败`);
     });
 };
 
 const progress = createPlayProgress<NeteaseScrobbleTrack>({
   onThreshold: submit,
-  shouldFire: isScrobbleEnabled,
+  shouldFire: () => enabled() && Boolean(account) && Boolean(current),
   thresholdMs: neteaseScrobbleThresholdMs,
 });
 
 /**
- * 新曲目加载
- * @param track - 渲染层下发的权威 Track
- * @param context - 本次播放的来源上下文
- * @param durationMs - 引擎确认后的时长
+ * 加载新播放轮次
+ * @param track - 权威曲目
+ * @param context - 来源上下文
+ * @param durationMs - 引擎时长
  * @param autoPlay - 是否自动播放
  */
 export const onTrackLoaded = (
@@ -84,42 +179,68 @@ export const onTrackLoaded = (
   autoPlay: boolean,
 ): void => {
   cycleId++;
+  progress.reset();
   current = toNeteaseScrobbleTrack(track, context, durationMs);
-  progress.load(current?.durationSec ?? 0, current, autoPlay);
+  account = accountOf(getNeteaseCookies());
+  active = enabled();
+  activeMode = mode();
+  playing = autoPlay;
+  ended = false;
   lastPositionMs = 0;
+  progress.load(current?.durationSec ?? 0, active && account ? current : null, playing);
+  if (syncEligibility()) publish("waiting", "listening");
 };
 
 /**
- * 播放/暂停状态变化
- * @param playing - 是否正在播放
+ * 同曲自然结束后重新播放时建立新轮次
+ * @param value - 是否正在播放
  */
-export const onState = (playing: boolean): void => {
-  progress.setPlaying(playing);
+export const onState = (value: boolean): void => {
+  playing = value;
+  syncEligibility();
+  if (ended && value && current) {
+    cycleId++;
+    ended = false;
+    lastPositionMs = 0;
+    progress.reset();
+    progress.load(current.durationSec, active && account ? current : null, true);
+    if (syncEligibility()) publish("waiting", "listening");
+  }
+  progress.setPlaying(value);
 };
 
 /**
- * 播放进度推进
- * @param positionMs - 当前源时间位置
+ * 推进时钟；seek 与倍速不改变实际时间阈值
+ * @param positionMs - 源位置毫秒
  */
 export const onPosition = (positionMs: number): void => {
-  // 已打卡后若用户跳回阈值之前，视为重新收听，重置本轮计时以便再次打卡
-  if (current && progress.hasFired()) {
-    const limit = progress.thresholdMs();
-    const returnedBeforeThreshold = lastPositionMs >= limit && positionMs < limit;
-    const jumpedBack = positionMs + 1000 < lastPositionMs;
-    if (positionMs < limit && (returnedBeforeThreshold || jumpedBack)) {
-      cycleId++;
-      progress.rearm();
-    }
+  syncEligibility();
+  if (
+    !ended &&
+    current &&
+    progress.hasFired() &&
+    positionMs < progress.thresholdMs() &&
+    positionMs + 1000 < lastPositionMs
+  ) {
+    cycleId++;
+    progress.rearm();
+    if (syncEligibility()) publish("waiting", "listening");
   }
   lastPositionMs = positionMs;
-  progress.tick();
+  if (!ended) progress.tick();
 };
 
-/** 自然播放结束 */
+/** 自然结束后结算，保留同曲重播元数据 */
 export const onEnded = (): void => {
-  cycleId++;
-  progress.end();
-  current = null;
-  lastPositionMs = 0;
+  syncEligibility();
+  progress.setPlaying(false);
+  playing = false;
+  ended = true;
+  if (status.state === "waiting") publish("waiting", "ended");
+};
+
+/** 查询状态及当前时长快照，不触发提交 */
+export const getStatus = (): NeteaseScrobbleStatus => {
+  syncEligibility();
+  return snapshot();
 };

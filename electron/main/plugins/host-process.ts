@@ -160,15 +160,16 @@ class PluginHost {
     return this.hostReady && this.readyPlugins.has(pluginId);
   }
 
-  sendCall(pluginId: string, requestId: string, action: PluginAction, params: unknown): void {
-    if (!this.isReady(pluginId)) {
-      this.callbacks.get(pluginId)?.onResult(requestId, false, undefined, {
-        code: PluginErrorCodes.NOT_READY,
-        message: "plugin is not ready",
-      });
-      return;
-    }
-    this.post({ kind: "call", pluginId, requestId, action, params });
+  /** 投递动作并返回实际投递状态
+   * @param pluginId - 插件标识
+   * @param requestId - 请求标识
+   * @param action - 插件动作
+   * @param params - 动作参数
+   * @returns 消息是否成功交给 host
+   */
+  sendCall(pluginId: string, requestId: string, action: PluginAction, params: unknown): boolean {
+    if (!this.isReady(pluginId)) return false;
+    return this.post({ kind: "call", pluginId, requestId, action, params });
   }
 
   sendCancel(pluginId: string, requestId: string): void {
@@ -216,12 +217,18 @@ class PluginHost {
     }
   }
 
-  private post(msg: SandboxIn): void {
-    if (!this.child) return;
+  /** 安全投递 host 消息
+   * @param msg - 消息内容
+   * @returns 是否实际投递成功
+   */
+  private post(msg: SandboxIn): boolean {
+    if (!this.child) return false;
     try {
       this.child.postMessage(msg);
+      return true;
     } catch (err) {
       coreLog.error(`[plugin-host] postMessage failed kind=${msg.kind}: ${(err as Error).message}`);
+      return false;
     }
   }
 

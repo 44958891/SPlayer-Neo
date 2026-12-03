@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 /** 当前 schema 版本 */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 type TableInfoRow = { name: string };
 
@@ -106,6 +106,30 @@ export const migrate = (d: Database.Database): void => {
         ON playlist_favorites(created_at DESC, source, origin_id);
     `);
     v = 9;
+  }
+
+  // v9 → v10: 取链调用只保存聚合，累计不随插件更新或卸载删除
+  if (v < 10) {
+    d.transaction(() => {
+      d.exec(`
+        CREATE TABLE IF NOT EXISTS plugin_usage_total (
+          plugin_id TEXT PRIMARY KEY,
+          calls INTEGER NOT NULL DEFAULT 0,
+          success INTEGER NOT NULL DEFAULT 0,
+          failure INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS plugin_usage_daily (
+          plugin_id TEXT NOT NULL,
+          day TEXT NOT NULL,
+          calls INTEGER NOT NULL DEFAULT 0,
+          success INTEGER NOT NULL DEFAULT 0,
+          failure INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (plugin_id, day)
+        );
+        CREATE INDEX IF NOT EXISTS idx_plugin_usage_daily_day ON plugin_usage_daily(day);
+      `);
+    })();
+    v = 10;
   }
 
   // 版本无关部分

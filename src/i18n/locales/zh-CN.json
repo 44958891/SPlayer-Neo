@@ -137,7 +137,8 @@
     "empty": "暂无评论",
     "noSource": "没有可用的评论来源",
     "location": "来自{location}",
-    "page": "第 {page} / {total} 页"
+    "page": "第 {page} / {total} 页",
+    "noMatch": "未找到匹配歌曲"
   },
   "equalizer": {
     "title": "均衡器",
@@ -533,6 +534,39 @@
     "shuffleMode": {
       "on": "随机播放",
       "off": "顺序播放"
+    },
+    "sourceInfo": {
+      "title": "播放来源信息",
+      "platform": "歌曲平台",
+      "provider": "播放方式",
+      "originProvider": "原提供者",
+      "plugin": "插件",
+      "pluginId": "插件 ID",
+      "pluginVersion": "当前插件版本",
+      "currentManifest": "当前安装的插件信息，不代表缓存或下载时的历史版本",
+      "unknown": "未知",
+      "pending": "尚未成功加载",
+      "noHistory": "未保存原提供者信息",
+      "requested": "音质目标",
+      "actual": "实际音质",
+      "evidence": "档位证据",
+      "requestOnly": "仅请求档位，实际档位未确认",
+      "decoded": "解码实测",
+      "providers": {
+        "official": "官方接口",
+        "plugin": "音源插件",
+        "cache": "歌曲缓存",
+        "download": "已下载文件",
+        "local": "本地文件",
+        "streaming": "流媒体"
+      },
+      "evidenceTypes": {
+        "response": "接口回执",
+        "plugin": "插件回执",
+        "request": "请求档位",
+        "filename": "文件名",
+        "catalog": "目录"
+      }
     }
   },
   "songList": {
@@ -867,7 +901,11 @@
       "TAG_WRITE_FAILED": "写入歌曲标签失败",
       "DEVICE_NOT_FOUND": "未找到音频输出设备",
       "DEVICE_INIT_FAILED": "音频设备初始化失败",
-      "UNKNOWN": "未知原因"
+      "UNKNOWN": "未知原因",
+      "PLUGIN_ACCESS_DENIED": "音源插件接口权限不足或登录已失效，请检查插件配置",
+      "PLUGIN_RATE_LIMITED": "音源插件额度已用完或请求受限，请稍后重试或更换插件",
+      "PLUGIN_QUALITY_UNSUPPORTED": "已启用的音源插件不支持所选音质档位",
+      "DOWNLOAD_QUALITY_UNCONFIRMED": "音源未提供所选品牌档位的有效证明，请更换音源或选择普通文件音质"
     }
   },
   "daily": {
@@ -2308,6 +2346,13 @@
           "label": "界面",
           "desc": "插件可扩展或修改应用界面"
         }
+      },
+      "usage": {
+        "today": "今日调用 {count}",
+        "total": "累计调用 {count}",
+        "outcomes": "今日成功 {todaySuccess} · 失败 {todayFailure}；累计成功 {totalSuccess} · 失败 {totalFailure}",
+        "hint": "统计实际投递的取链请求，包含播放、预载、下载与体检；非空链接计成功，空链接、异常、超时或宿主丢失计失败，不等于播放次数或服务端额度，从本版开始记录",
+        "unsettled": "未结算/未知：今日 {today} · 累计 {total}（可能包含在途请求、写入失败或中断遗留，不代表实时待处理数）"
       }
     },
     "pluginManager": {
@@ -2487,6 +2532,33 @@
     "liquidThemeVolume": {
       "label": "音效音量",
       "description": "主题切换音效的音量"
+    },
+    "neteaseScrobbleStatus": {
+      "label": "最近打卡状态",
+      "notEnabled": "未启用",
+      "notLoggedIn": "未登录",
+      "ineligible": "当前曲目不符合条件",
+      "waiting": "等待累计时长",
+      "submitting": "正在提交",
+      "accepted": "接口已接受",
+      "failed": "提交失败",
+      "elapsed": "累计",
+      "threshold": "阈值",
+      "updated": "最近更新",
+      "unavailable": "状态读取失败",
+      "reason": {
+        "disabled": "听歌打卡已关闭",
+        "login": "需要有效的网易云登录",
+        "track": "仅支持具有有效ID的网易云曲目",
+        "listening": "正在累计实际播放时间",
+        "ended": "本轮播放已结束",
+        "accepted": "上报接口已接受，不代表云端听歌计数已增加",
+        "rejected": "上报接口未接受本次提交",
+        "transport": "网络或响应异常",
+        "accountChanged": "账号已变化，本轮上报状态已失效"
+      },
+      "refresh": "刷新状态",
+      "snapshot": "时长快照"
     }
   },
   "collection": {
@@ -2625,7 +2697,11 @@
     "TAG_READ_FAILED": "读取标签失败",
     "TAG_WRITE_FAILED": "写入标签失败",
     "MAX_CONSECUTIVE_FAILURES": "连续播放失败次数过多",
-    "UNKNOWN": "操作失败"
+    "UNKNOWN": "操作失败",
+    "PLUGIN_ACCESS_DENIED": "音源插件接口权限不足或登录已失效，请检查插件配置",
+    "PLUGIN_RATE_LIMITED": "音源插件额度已用完或请求受限，请稍后重试或更换插件",
+    "PLUGIN_QUALITY_UNSUPPORTED": "已启用的音源插件不支持所选音质档位",
+    "DOWNLOAD_QUALITY_UNCONFIRMED": "音源未提供所选品牌档位的有效证明，请更换音源或选择普通文件音质"
   },
   "song": {
     "unknownArtist": "未知歌手"

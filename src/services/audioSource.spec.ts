@@ -192,6 +192,7 @@ describe("优先播放下载文件", () => {
       source: "C:/downloads/song.flac",
       fromCache: false,
       provider: "download",
+      playbackSource: { provider: "download" },
     });
     expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith({ source: "netease", id: "1" });
     expect(mocks.cacheLookup).not.toHaveBeenCalled();
@@ -311,7 +312,12 @@ describe("插件取链来源证据", () => {
   });
 
   it("插件只有 requestedTier（LX 请求回显）时降级为 request 证据", async () => {
-    mocks.pluginsList = [WY_PLUGIN];
+    mocks.pluginsList = [
+      {
+        ...WY_PLUGIN,
+        manifest: { id: "plugin-a", name: "Current Name", version: "2.0", keys: "hidden" },
+      },
+    ];
     mocks.netease.mockResolvedValueOnce({
       available: false,
       errorCode: ErrorCode.NETEASE_UNAVAILABLE,
@@ -325,6 +331,12 @@ describe("插件取链来源证据", () => {
       { id: "1", title: "test", source: "netease", artists: [], duration: 1000 },
       { silent: true },
     );
+    expect(res?.playbackSource).toEqual({
+      provider: "plugin",
+      originProvider: "plugin",
+      pluginId: "plugin-a",
+      pluginManifest: { name: "Current Name", version: "2.0" },
+    });
     expect(res?.qualityProvenance).toEqual({
       provider: "plugin",
       pluginId: "plugin-a",
@@ -398,6 +410,7 @@ describe("插件取链来源证据", () => {
       provider: "plugin",
       pluginId: "plugin-kg",
       level: "lossless",
+      playbackSource: { provider: "plugin", originProvider: "plugin", pluginId: "plugin-kg" },
       qualityProvenance: {
         provider: "plugin",
         pluginId: "plugin-kg",
@@ -576,6 +589,7 @@ describe("本地文件查询来源信息", () => {
     );
     expect(res?.provider).toBe("download");
     expect(res?.qualityProvenance).toBeUndefined();
+    expect(res?.playbackSource).toEqual({ provider: "download" });
   });
 
   it("缓存 lookupInfo 命中时继承文件保存的来源信息", async () => {
@@ -599,6 +613,11 @@ describe("本地文件查询来源信息", () => {
       { silent: true },
     );
     expect(res?.provider).toBe("cache");
+    expect(res?.playbackSource).toEqual({
+      provider: "cache",
+      originProvider: "plugin",
+      pluginId: "plugin-a",
+    });
     expect(res?.fromCache).toBe(true);
     expect(res?.qualityProvenance).toEqual({
       provider: "plugin",
@@ -1309,5 +1328,379 @@ describe("音质声明择优", () => {
     });
     expect(res?.pluginId).toBe("tx-a");
     expect(res?.level).toBe("jymaster");
+  });
+});
+
+describe("插件能力预过滤", () => {
+  /** 带能力声明的 QQ musicUrl 插件工厂 */
+  const txPluginWith = (id: string, declaration: Record<string, unknown>) => ({
+    manifest: { id },
+    enabled: true,
+    status: { state: "ready", sources: { tx: { actions: ["musicUrl"], ...declaration } } },
+  });
+  const QQ_TRACK: Track = {
+    id: "1",
+    title: "test",
+    source: "qqmusic",
+    artists: [],
+    duration: 1000,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = undefined;
+    mocks.pluginsList = [];
+    mocks.lookup.mockReset().mockResolvedValue(null);
+    (window as unknown as { api: unknown }).api = {
+      plugins: { resolveUrl: mocks.pluginResolveUrl },
+      download: { lookup: mocks.lookup },
+    };
+  });
+
+  it("nativeQualities 声明不含目标档的候选被跳过，匹配者照常请求", async () => {
+    mocks.pluginsList = [
+      txPluginWith("declared-320", { nativeQualities: ["320k"] }),
+      txPluginWith("declared-master", { nativeQualities: ["master"] }),
+    ];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({
+      url: "https://p/m.flac",
+      quality: "jymaster",
+    });
+    const res = await resolveByPluginBest(QQ_TRACK, "jymaster", [], false, "qqmusic:master");
+    expect(res.ok).toBe(true);
+    expect(mocks.pluginResolveUrl).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ pluginId: "declared-master" }),
+    );
+  });
+
+  it("qualities 通用档声明不含目标档位时同样跳过", async () => {
+    mocks.pluginsList = [
+      txPluginWith("levels-only", { qualities: ["hq"] }),
+      txPluginWith("levels-ok", { qualities: ["hq", "jymaster"] }),
+    ];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({
+      url: "https://p/m.flac",
+      quality: "jymaster",
+    });
+    const res = await resolveByPluginBest(QQ_TRACK, "jymaster", [], false, "qqmusic:master");
+    expect(res.ok).toBe(true);
+    expect(mocks.pluginResolveUrl).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ pluginId: "levels-ok" }),
+    );
+  });
+
+  it("未声明档位的旧插件不被误过滤（IKUN 场景）", async () => {
+    mocks.pluginsList = [
+      txPluginWith("ikun", {}),
+      txPluginWith("declared-320", { nativeQualities: ["320k"] }),
+    ];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({
+      url: "https://p/ikun.flac",
+      quality: "jymaster",
+    });
+    const res = await resolveByPluginBest(QQ_TRACK, "jymaster", [], false, "qqmusic:master");
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.pluginId).toBe("ikun");
+    expect(mocks.pluginResolveUrl).toHaveBeenCalledOnce();
+  });
+
+  it("全部候选明确不含目标档时不发请求，返回 PLUGIN_QUALITY_UNSUPPORTED", async () => {
+    mocks.pluginsList = [txPluginWith("declared-320", { nativeQualities: ["320k"] })];
+    const res = await resolveByPluginBest(QQ_TRACK, "jymaster", [], false, "qqmusic:master");
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.PLUGIN_QUALITY_UNSUPPORTED });
+    expect(mocks.pluginResolveUrl).not.toHaveBeenCalled();
+  });
+
+  it("通用请求不做能力过滤，声明不全的插件照常尝试", async () => {
+    mocks.songLevel = "hq";
+    mocks.pluginsList = [txPluginWith("levels-only", { qualities: ["hq"] })];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({ url: "https://p/hq.mp3", quality: "hq" });
+    const res = await resolveByPluginBest(QQ_TRACK, "hq");
+    expect(res.ok).toBe(true);
+    expect(mocks.pluginResolveUrl).toHaveBeenCalledOnce();
+  });
+});
+
+describe("插件错误分类", () => {
+  /** 可用网易云 musicUrl 插件工厂 */
+  const wyPlugin = (id: string) => ({
+    manifest: { id },
+    enabled: true,
+    status: { state: "ready", sources: { wy: { actions: ["musicUrl"] } } },
+  });
+  const NETEASE_TRACK: Track = {
+    id: "1",
+    title: "test",
+    source: "netease",
+    artists: [],
+    duration: 1000,
+  };
+  /** 按插件 id 分发取链异常，未匹配即失败，避免测试间串扰 */
+  const dispatchReject = (byId: Record<string, string>): void => {
+    mocks.pluginResolveUrl.mockImplementation(async (args: { pluginId: string }) => {
+      const message = byId[args.pluginId];
+      if (message === undefined) throw new Error(`unexpected plugin: ${args.pluginId}`);
+      throw new Error(message);
+    });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.songLevel = "hq";
+    mocks.songQualitySelection = undefined;
+    mocks.pluginsList = [];
+    mocks.lookup.mockReset().mockResolvedValue(null);
+    (window as unknown as { api: unknown }).api = {
+      plugins: {
+        resolveUrl: mocks.pluginResolveUrl,
+        probeUrl: mocks.pluginProbeUrl,
+        health: mocks.pluginsHealth,
+        healthReport: mocks.pluginsHealthReport,
+      },
+      download: { lookup: mocks.lookup },
+    };
+    mocks.pluginsHealth.mockResolvedValue({});
+    mocks.pluginsHealthReport.mockResolvedValue(undefined);
+    mocks.pluginProbeUrl.mockResolvedValue({
+      ok: true,
+      hard: false,
+      message: "",
+      sizeBytes: 0,
+      timedOut: false,
+    });
+  });
+
+  it("登录态失效归一为 PLUGIN_ACCESS_DENIED 并回调拉黑", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "请先登录后重试" });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.PLUGIN_ACCESS_DENIED });
+    expect(onPluginBlocked).toHaveBeenCalledExactlyOnceWith(
+      "plugin-a",
+      ErrorCode.PLUGIN_ACCESS_DENIED,
+    );
+    expect(mocks.pluginsHealthReport).toHaveBeenCalled();
+  });
+
+  it("额度限流归一为 PLUGIN_RATE_LIMITED 并回调拉黑", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "请求过于频繁，请稍后再试" });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.PLUGIN_RATE_LIMITED });
+    expect(onPluginBlocked).toHaveBeenCalledExactlyOnceWith(
+      "plugin-a",
+      ErrorCode.PLUGIN_RATE_LIMITED,
+    );
+  });
+
+  it("服务端 500 保持通用失败，不映射权限也不拉黑", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "HTTP 500 Internal Server Error" });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED });
+    expect(onPluginBlocked).not.toHaveBeenCalled();
+  });
+
+  it("VIP 单曲不拉黑插件，保留通用失败码", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "该歌曲需要开通会员或单独购买后收听" });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED });
+    expect(onPluginBlocked).not.toHaveBeenCalled();
+  });
+
+  it("全部候选明确不支持档位时归一为 PLUGIN_QUALITY_UNSUPPORTED", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a"), wyPlugin("plugin-b")];
+    dispatchReject({
+      "plugin-a": "quality selection netease:hires is not declared by source wy",
+      "plugin-b": "quality selection netease:hires is not declared by source wy",
+    });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hi-res",
+      [],
+      false,
+      "netease:hires",
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.PLUGIN_QUALITY_UNSUPPORTED });
+    expect(onPluginBlocked).not.toHaveBeenCalled();
+  });
+
+  it("权限拒绝与档位不支持混排时归一为权限码，仅拉黑权限插件", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a"), wyPlugin("plugin-b")];
+    dispatchReject({
+      "plugin-a": "请先登录后重试",
+      "plugin-b": "quality selection netease:hires is not declared by source wy",
+    });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hi-res",
+      [],
+      false,
+      "netease:hires",
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.PLUGIN_ACCESS_DENIED });
+    expect(onPluginBlocked).toHaveBeenCalledExactlyOnceWith(
+      "plugin-a",
+      ErrorCode.PLUGIN_ACCESS_DENIED,
+    );
+  });
+
+  it.each([
+    "获取URL失败, 无权限使用该接口",
+    "权限不足，无法获取该音质",
+    "无权访问该资源",
+    "接口权限校验失败",
+    "request failed: access denied",
+    "upstream returned Forbidden",
+    "凭证失效，请重新登录",
+    "cookie 已失效",
+    "token expired, please refresh",
+  ])("真实权限报错 %s 归一为 PLUGIN_ACCESS_DENIED 并拉黑", async (message) => {
+    mocks.pluginsList = [wyPlugin("ikun")];
+    dispatchReject({ ikun: message });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.PLUGIN_ACCESS_DENIED });
+    expect(onPluginBlocked).toHaveBeenCalledExactlyOnceWith("ikun", ErrorCode.PLUGIN_ACCESS_DENIED);
+  });
+
+  it("cookie 内部缓存失败不视为权限，不拉黑插件", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "cookie cache failed" });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED });
+    expect(onPluginBlocked).not.toHaveBeenCalled();
+  });
+
+  it("服务端 503 保持通用失败，不映射权限也不拉黑", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "HTTP 503 Service Unavailable" });
+    const onPluginBlocked = vi.fn();
+    const res = await resolveByPluginBest(
+      NETEASE_TRACK,
+      "hq",
+      [],
+      false,
+      undefined,
+      onPluginBlocked,
+    );
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED });
+    expect(onPluginBlocked).not.toHaveBeenCalled();
+  });
+
+  it("体检表错误文本清洗 URL，不落带密钥的直链", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({
+      "plugin-a": "upstream https://api.example.com/limit?key=secret&sig=abc failed",
+    });
+    await resolveByPluginBest(NETEASE_TRACK, "hq");
+    expect(mocks.pluginsHealthReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entry: expect.objectContaining({ ok: false, hard: true, message: "upstream [url] failed" }),
+      }),
+    );
+  });
+
+  it("纯超时全失败归一为 NETWORK_TIMEOUT 且不落体检表", async () => {
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    mocks.pluginResolveUrl.mockRejectedValue(new Error("plugin plugin-a request timeout"));
+    const res = await resolveByPluginBest(NETEASE_TRACK, "hq");
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.NETWORK_TIMEOUT });
+    expect(mocks.pluginsHealthReport).not.toHaveBeenCalled();
+  });
+
+  it("resolveTrackSource 透传 onPluginBlocked，插件权限失败优先于官方笼统结论", async () => {
+    mocks.netease.mockResolvedValue({
+      available: false,
+      errorCode: ErrorCode.NETEASE_UNAVAILABLE,
+    });
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "登录已过期，请重新登录" });
+    const onError = vi.fn();
+    const onPluginBlocked = vi.fn();
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true, onError, onPluginBlocked });
+    expect(res).toBeNull();
+    expect(onPluginBlocked).toHaveBeenCalledExactlyOnceWith(
+      "plugin-a",
+      ErrorCode.PLUGIN_ACCESS_DENIED,
+    );
+    expect(onError).toHaveBeenCalledWith(ErrorCode.PLUGIN_ACCESS_DENIED);
+  });
+
+  it("官方会员结论不掩盖插件额度限流", async () => {
+    mocks.netease.mockResolvedValue({
+      available: false,
+      errorCode: ErrorCode.NETEASE_VIP_REQUIRED,
+    });
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "请求过于频繁，请稍后再试" });
+    const onError = vi.fn();
+    await resolveTrackSource(NETEASE_TRACK, { silent: true, onError });
+    expect(onError).toHaveBeenCalledWith(ErrorCode.PLUGIN_RATE_LIMITED);
+  });
+
+  it("插件仅通用失败时保留官方单曲级结论", async () => {
+    mocks.netease.mockResolvedValue({
+      available: false,
+      errorCode: ErrorCode.NETEASE_UNAVAILABLE,
+    });
+    mocks.pluginsList = [wyPlugin("plugin-a")];
+    dispatchReject({ "plugin-a": "HTTP 500 Internal Server Error" });
+    const onError = vi.fn();
+    await resolveTrackSource(NETEASE_TRACK, { silent: true, onError });
+    expect(onError).toHaveBeenCalledWith(ErrorCode.NETEASE_UNAVAILABLE);
   });
 });

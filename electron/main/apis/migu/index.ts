@@ -11,6 +11,9 @@ import { modules } from "./modules";
 const DEFAULT_TTL = 2 * 60 * 1000;
 const MAX_ENTRIES = 200;
 
+/** 不缓存模块（评论需刷新取新，匹配 id 缓存由 service 层管理） */
+const NON_CACHEABLE = new Set(["comment"]);
+
 interface CacheEntry {
   value: unknown;
   expireAt: number;
@@ -55,6 +58,7 @@ export const callMigu = async <T = unknown>(
 ): Promise<T> => {
   const fn = Object.hasOwn(modules, name) ? modules[name] : undefined;
   if (!fn) throw new Error(`unknown migu api: ${name}`);
+  if (NON_CACHEABLE.has(name)) return (await fn(params)) as T;
   const key = `${name}|${hashParams(params)}`;
   const hit = cacheGet(key);
   if (hit !== undefined) return hit as T;

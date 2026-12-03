@@ -137,7 +137,8 @@
     "empty": "No comments yet",
     "noSource": "No comment source available",
     "location": "From {location}",
-    "page": "Page {page} / {total}"
+    "page": "Page {page} / {total}",
+    "noMatch": "No matching song found"
   },
   "equalizer": {
     "title": "Equalizer",
@@ -533,6 +534,39 @@
     "shuffleMode": {
       "on": "Shuffle on",
       "off": "Shuffle off"
+    },
+    "sourceInfo": {
+      "title": "Playback source",
+      "platform": "Track platform",
+      "provider": "Playback method",
+      "originProvider": "Original provider",
+      "plugin": "Plugin",
+      "pluginId": "Plugin ID",
+      "pluginVersion": "Current plugin version",
+      "currentManifest": "Currently installed plugin information; not the historical version used for this cache or download",
+      "unknown": "Unknown",
+      "pending": "No source loaded successfully yet",
+      "noHistory": "Original provider was not recorded",
+      "requested": "Quality target",
+      "actual": "Actual quality",
+      "evidence": "Tier evidence",
+      "requestOnly": "Requested tier only; actual tier is unconfirmed",
+      "decoded": "Measured by decoder",
+      "providers": {
+        "official": "Official API",
+        "plugin": "Source plugin",
+        "cache": "Song cache",
+        "download": "Downloaded file",
+        "local": "Local file",
+        "streaming": "Media server"
+      },
+      "evidenceTypes": {
+        "response": "API receipt",
+        "plugin": "Plugin receipt",
+        "request": "Requested tier",
+        "filename": "Filename",
+        "catalog": "Catalog"
+      }
     }
   },
   "songList": {
@@ -867,7 +901,11 @@
       "TAG_WRITE_FAILED": "Failed to write track tags",
       "DEVICE_NOT_FOUND": "No audio output device found",
       "DEVICE_INIT_FAILED": "Failed to initialize audio device",
-      "UNKNOWN": "Unknown reason"
+      "UNKNOWN": "Unknown reason",
+      "PLUGIN_ACCESS_DENIED": "The source plugin was denied access or its session expired; check its configuration",
+      "PLUGIN_RATE_LIMITED": "The source plugin has reached its quota or request limit; try later or use another plugin",
+      "PLUGIN_QUALITY_UNSUPPORTED": "The enabled source plugins do not support the selected quality tier",
+      "DOWNLOAD_QUALITY_UNCONFIRMED": "The source did not provide valid evidence for the selected branded tier; use another source or select a standard file quality"
     }
   },
   "daily": {
@@ -2308,6 +2346,13 @@
           "label": "Interface",
           "desc": "Can extend or modify the app interface"
         }
+      },
+      "usage": {
+        "today": "Today: {count} calls",
+        "total": "Total: {count} calls",
+        "outcomes": "Today: {todaySuccess} succeeded · {todayFailure} failed; total: {totalSuccess} succeeded · {totalFailure} failed",
+        "hint": "Counts dispatched URL requests for playback, preload, downloads and source checks. Non-empty URLs count as success; empty URLs, errors, timeouts and host loss count as failure. Not playback counts or server quota; recording starts with this version.",
+        "unsettled": "Unsettled/unknown: today {today} · total {total} (may include in-flight requests, failed writes or interrupted calls; not a live pending count)"
       }
     },
     "pluginManager": {
@@ -2487,6 +2532,33 @@
     "liquidThemeVolume": {
       "label": "Sound volume",
       "description": "Volume of the theme-switch sound effects"
+    },
+    "neteaseScrobbleStatus": {
+      "label": "Recent scrobble status",
+      "notEnabled": "Disabled",
+      "notLoggedIn": "Not signed in",
+      "ineligible": "Current track is ineligible",
+      "waiting": "Waiting for listening time",
+      "submitting": "Submitting",
+      "accepted": "Accepted by API",
+      "failed": "Submission failed",
+      "elapsed": "Elapsed",
+      "threshold": "Threshold",
+      "updated": "Updated",
+      "unavailable": "Status unavailable",
+      "reason": {
+        "disabled": "Scrobbling is disabled",
+        "login": "A valid NetEase session is required",
+        "track": "Only NetEase tracks with valid IDs are eligible",
+        "listening": "Accumulating actual listening time",
+        "ended": "This playback cycle has ended",
+        "accepted": "Accepted by the reporting API; this does not confirm an increase in cloud play counts",
+        "rejected": "The reporting API did not accept this submission",
+        "transport": "Network or response error",
+        "accountChanged": "The account changed; this cycle status is no longer valid"
+      },
+      "refresh": "Refresh status",
+      "snapshot": "Listening time snapshot"
     }
   },
   "collection": {
@@ -2625,7 +2697,11 @@
     "TAG_READ_FAILED": "Failed to read tags",
     "TAG_WRITE_FAILED": "Failed to write tags",
     "MAX_CONSECUTIVE_FAILURES": "Too many consecutive playback failures",
-    "UNKNOWN": "Operation failed"
+    "UNKNOWN": "Operation failed",
+    "PLUGIN_ACCESS_DENIED": "The source plugin was denied access or its session expired; check its configuration",
+    "PLUGIN_RATE_LIMITED": "The source plugin has reached its quota or request limit; try later or use another plugin",
+    "PLUGIN_QUALITY_UNSUPPORTED": "The enabled source plugins do not support the selected quality tier",
+    "DOWNLOAD_QUALITY_UNCONFIRMED": "The source did not provide valid evidence for the selected branded tier; use another source or select a standard file quality"
   },
   "song": {
     "unknownArtist": "Unknown Artist"

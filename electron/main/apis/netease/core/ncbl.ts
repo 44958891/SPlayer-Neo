@@ -314,11 +314,21 @@ export const buildMetaJson = (ctx: NcblContext): string =>
     osver: ctx.device.systemVersion,
   });
 
+/**
+ * 上传单个日志阶段，网络异常有限重试且严格检查文件回执
+ * @param ctx - 客户端上下文
+ * @param metaJson - 加密元数据
+ * @param body - 阶段日志
+ * @param cookieStr - 固定会话快照
+ * @param isCurrent - 每次实际发送前检查轮次是否有效
+ * @returns 文件上传回执
+ */
 export const doUpload = async (
   ctx: NcblContext,
   metaJson: string,
   body: string,
   cookieStr: string,
+  isCurrent: () => boolean = () => true,
 ): Promise<UploadResult> => {
   const payload = encryptNCBL(metaJson, body);
   const multipart = buildMultipart(payload);
@@ -327,6 +337,7 @@ export const doUpload = async (
   let lastErr: unknown = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (!isCurrent()) throw new Error("打卡轮次已失效");
     try {
       resp = await fetchWithProxy(
         `${CLIENT_LOG3_DOMAIN}/api/clientlog/encrypt/upload?multiupload=true`,
@@ -365,6 +376,10 @@ export const doUpload = async (
     respBody = { code: resp.status, raw: text };
   }
   const successFiles = (respBody?.data as { successfiles?: string[] } | undefined)?.successfiles;
-  const success = respBody?.code === 200 && Boolean(successFiles?.includes(multipart.fileName));
+  const success =
+    resp.ok &&
+    respBody?.code === 200 &&
+    Array.isArray(successFiles) &&
+    successFiles.includes(multipart.fileName);
   return { success, fileName: multipart.fileName, payload, respBody };
 };

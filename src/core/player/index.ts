@@ -2,6 +2,7 @@ import type {
   IpcResponse,
   LoadResult,
   PlaybackContext,
+  PlaybackSourceInfo,
   Track,
   TrackDetail,
 } from "@shared/types/player";
@@ -10,7 +11,13 @@ import type { PlaybackQualityStatus } from "@shared/types/playbackQuality";
 import type { TagEditRequest, TagWriteOutcome } from "@shared/types/tagEditor";
 import type { PersonalFmOptions } from "@/types/netease";
 import { assessPlaybackQuality } from "@shared/utils/playbackQuality";
-import { findPlatformQuality } from "@shared/utils/platformQuality";
+import {
+  findPlatformQuality,
+  PLATFORM_QUALITY_OPTIONS,
+  resolvePlatformQuality,
+} from "@shared/utils/platformQuality";
+import { isPlatform } from "@shared/types/platform";
+import { qualityRank } from "@shared/utils/quality";
 import { handleEvent } from "./events";
 import type { RepeatMode, ShuffleMode } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
@@ -54,6 +61,9 @@ import type { QualityProvenance } from "@shared/types/quality";
 
 /** 加载运行时选项 */
 interface LoadRuntimeOptions {
+  /** 提交结果前检查所属播放操作是否仍有效 */
+  shouldContinue?: () => boolean;
+  playbackSource?: PlaybackSourceInfo;
   /** 待消费的原生预载槽位标识，仅用于首次加载尝试 */
   preparedId?: string;
   /** 是否抑制错误提示 */
@@ -193,6 +203,7 @@ export const load = async (
 ): Promise<LoadOutcome> => {
   const status = useStatusStore();
   const token = ++loadToken;
+  const operationToken = trackToken;
   // 切歌即清空 AB 循环（per-song 状态）
   abLoop.reset();
   // 清除上一次 seek 残留
@@ -214,11 +225,17 @@ export const load = async (
         meta,
         context: options.context,
         preparedId: options.preparedId,
+        playbackSource: options.playbackSource,
         qualityProvenance: options.qualityProvenance,
         qualitySelection: options.qualitySelection,
       }));
     // 竞态保护
-    if (token !== loadToken) return { ok: false };
+    if (
+      token !== loadToken ||
+      operationToken !== trackToken ||
+      options.shouldContinue?.() === false
+    )
+      return { ok: false };
     if (result.success && result.data) {
       const { detail, mediaInfo } = result.data;
       consecutiveFailures = 0;
@@ -259,7 +276,12 @@ export const load = async (
     if (result.error && !options.suppressErrorToast) handleError(result.error);
     return { ok: false, error: result.error };
   } finally {
-    if (token === loadToken) status.trackLoading = false;
+    if (
+      token === loadToken &&
+      operationToken === trackToken &&
+      options.shouldContinue?.() !== false
+    )
+      status.trackLoading = false;
   }
 };
 
@@ -275,15 +297,23 @@ const createSourceRetryState = (): SourceRetryState => ({
  * 根据当前重试状态解析音源
  * @param track - 要解析的 Track
  * @param retry - 当前重试状态
+ * @param onError - 解析失败原因回调
+ * @param qualitySelection - 本轮请求档位
+ * @param onPluginBlocked - 本次播放中应跳过的权限或额度失败插件
+ * @returns 当前档位的音源
  */
 const resolveTrackSourceWithRetry = (
   track: Track,
   retry: SourceRetryState,
   onError: (error: string) => void,
+  qualitySelection?: string,
+  onPluginBlocked?: (pluginId: string) => void,
 ): Promise<ResolvedTrackSource | null> =>
   resolveTrackSource(track, {
     silent: true,
     onError,
+    qualitySelection,
+    onPluginBlocked,
     skipDownloaded: retry.skipDownloaded,
     skipCache: retry.skipCache,
     skipOfficialOnline: retry.skipOfficialOnline,
@@ -389,9 +419,12 @@ const assessLoadedQuality = (
  * @param initialResolved - 已解析的预载音源，首次尝试时优先使用
  * @param preparedId - 与首次尝试音源对应的原生预载槽位标识
  * @param forceNewQuality - 显式选择音质时重新取链，跳过已下载文件和缓存
+ * @param qualitySelection - 本轮取链目标，缺省时使用保存的设置
+ * @param originalSelection - 降档请求保留的原始目标，用于实际音质提示
+ * @param blockedPlugins - 本次播放中权限或额度失败的插件，跨档不再请求
  * @returns 本轮加载结果，包含取消、无法解析或已完成加载的状态
  */
-const loadTrackSourceWithFallback = async (
+const loadTrackAtQuality = async (
   track: Track,
   context: PlaybackContext | undefined,
   autoPlay: boolean,
@@ -400,10 +433,15 @@ const loadTrackSourceWithFallback = async (
   initialResolved?: ResolvedTrackSource | null,
   preparedId?: string,
   forceNewQuality = false,
+  qualitySelection?: string,
+  originalSelection?: string,
+  blockedPlugins = new Set<string>(),
 ): Promise<LoadSourceResult> => {
   const retry = createSourceRetryState();
   retry.skipDownloaded = forceNewQuality;
-  retry.skipCache = forceNewQuality;
+  retry.skipCache = forceNewQuality || Boolean(qualitySelection);
+  retry.skipDownloaded ||= Boolean(qualitySelection);
+  retry.skippedPluginIds = new Set(blockedPlugins);
   let firstTry = initialResolved ?? null;
   let lastFailure: Extract<LoadSourceResult, { status: "loaded" }> | undefined;
   /** 加载成功但未达显式选择档位的最近一次结果；换源耗尽时作为可播兜底返回 */
@@ -422,6 +460,8 @@ const loadTrackSourceWithFallback = async (
     if (!shortfallNeedsReload) return entry;
     const restored = await load(entry.resolved.source, autoPlay, track, {
       suppressErrorToast: true,
+      shouldContinue,
+      playbackSource: entry.resolved.playbackSource,
       qualityProvenance: entry.resolved.qualityProvenance,
       qualitySelection: entry.resolved.qualitySelection,
       context,
@@ -441,11 +481,20 @@ const loadTrackSourceWithFallback = async (
   while (attempts++ < MAX_ATTEMPTS) {
     const usingInitial = firstTry !== null;
     let resolutionError: string | undefined;
-    const resolved =
+    let resolved =
       firstTry ??
-      (await resolveTrackSourceWithRetry(track, retry, (error) => {
-        resolutionError = error;
-      }));
+      (await resolveTrackSourceWithRetry(
+        track,
+        retry,
+        (error) => {
+          resolutionError = error;
+        },
+        qualitySelection,
+        (pluginId) => {
+          blockedPlugins.add(pluginId);
+          retry.skippedPluginIds.add(pluginId);
+        },
+      ));
     firstTry = null;
     if (!shouldContinue()) return { status: "cancelled" };
     // 没有可用插件不代表原音源失败原因，可播降档结果与实际加载错误优先于无音源
@@ -453,9 +502,14 @@ const loadTrackSourceWithFallback = async (
       if (lastPlayableShortfall) return await finalizeShortfall(lastPlayableShortfall);
       return lastFailure ?? { status: "unresolved", error: resolutionError };
     }
+    if (qualitySelection && originalSelection) {
+      resolved = { ...resolved, qualitySelection: originalSelection, cacheRequest: undefined };
+    }
     const result = await load(resolved.source, autoPlay, track, {
       preparedId: usingInitial ? preparedId : undefined,
       suppressErrorToast: true,
+      shouldContinue,
+      playbackSource: resolved.playbackSource,
       qualityProvenance: resolved.qualityProvenance,
       qualitySelection: resolved.qualitySelection,
       context,
@@ -475,6 +529,7 @@ const loadTrackSourceWithFallback = async (
           resolved,
           qualityShortfall: qualityStatus,
         };
+        if (qualitySelection) return shortfall;
         if (resolved.provider === "cache" && !retry.skipCache) {
           // 缓存内容与请求档位不符：作废本次缓存读取，重新解析新鲜音源
           retry.skipCache = true;
@@ -500,19 +555,7 @@ const loadTrackSourceWithFallback = async (
     ) {
       continue;
     }
-    /**
-     * 网络类错误（NETWORK_ERROR / NETWORK_TIMEOUT）默认不换源：
-     * 这类失败多半是全局网络问题，逐个源重试只会拖慢跳曲。
-     *
-     * 两类场景必须继续兜底：
-     * 1. 已下载文件失效（provider === "download"）：文件可能已被移动/删除，
-     *    无条件重新解析一次在线地址，不受错误码限制
-     * 2. 官方直链拉流失败（CDN 失效、地区限制、单曲不可用），此时插件往往
-     *    还能给出可用地址。判据是「还有没试过的其他来源」——
-     *    markRetryableSourceFailure 会消费掉当前 provider，只要它之后还能
-     *    标记出可换的目标，就允许对网络错误再试一次。
-     * 由于每个 provider 只会被消费一次，循环天然有上限，不会无限重试。
-     */
+    // 同档位的网络或单曲失败仍尝试其他来源，设备错误保持停止
     // 失败码（成功时为 undefined），后续判断统一用 errorCode 避免联合类型收窄问题
     const errorCode = result.ok ? undefined : result.error;
     const isNetworkFailure =
@@ -530,6 +573,125 @@ const loadTrackSourceWithFallback = async (
   // 达到尝试上限：可播降档兜底（必要时重载恢复引擎状态）与最后一次失败优先
   if (lastPlayableShortfall) return await finalizeShortfall(lastPlayableShortfall);
   return lastFailure ?? { status: "unresolved" };
+};
+
+/**
+ * 普通点播在目标档位无可播来源时逐档尝试，手动切档保持严格目标
+ * @param track - 当前曲目
+ * @param context - 播放来源上下文
+ * @param autoPlay - 是否自动播放
+ * @param shouldContinue - 竞态检查
+ * @param retryOnAnyFailure - 是否继续尝试其他加载来源
+ * @param initialResolved - 首轮已准备的来源
+ * @param preparedId - 首轮预载槽位
+ * @param forceNewQuality - 是否为用户手动切档
+ * @returns 可播结果或保留具体原因的失败
+ */
+const loadTrackSourceWithFallback = async (
+  track: Track,
+  context: PlaybackContext | undefined,
+  autoPlay: boolean,
+  shouldContinue: () => boolean,
+  retryOnAnyFailure = false,
+  initialResolved?: ResolvedTrackSource | null,
+  preparedId?: string,
+  forceNewQuality = false,
+): Promise<LoadSourceResult> => {
+  const blockedPlugins = new Set<string>();
+  const settings = useSettingsStore();
+  const target = isPlatform(track.source)
+    ? resolvePlatformQuality(
+        track.source,
+        settings.player.songLevel,
+        settings.player.songQualitySelection,
+      )
+    : undefined;
+  let result = await loadTrackAtQuality(
+    track,
+    context,
+    autoPlay,
+    shouldContinue,
+    retryOnAnyFailure,
+    initialResolved,
+    preparedId,
+    forceNewQuality,
+    undefined,
+    undefined,
+    blockedPlugins,
+  );
+  if (forceNewQuality || !target || !isPlatform(track.source)) return result;
+  const lowerOptions = PLATFORM_QUALITY_OPTIONS[track.source]
+    .filter(
+      (option) =>
+        !option.requiresDeclaration &&
+        ["standard", "higher", "hq", "lossless", "hi-res"].includes(option.family) &&
+        qualityRank(option.level) < qualityRank(target.level),
+    )
+    .sort((a, b) => qualityRank(b.level) - qualityRank(a.level));
+  const retryable = new Set<string>([
+    ErrorCode.URL_RESOLVE_FAILED,
+    ErrorCode.SOURCE_PROBE_REJECTED,
+    ErrorCode.PLUGIN_QUALITY_UNSUPPORTED,
+    ErrorCode.PLUGIN_ACCESS_DENIED,
+    ErrorCode.PLUGIN_RATE_LIMITED,
+    ErrorCode.FILE_DECODE_ERROR,
+    ErrorCode.FILE_NO_AUDIO_STREAM,
+    ErrorCode.NETEASE_UNAVAILABLE,
+    ErrorCode.NETEASE_VIP_REQUIRED,
+    ErrorCode.NETEASE_TRIAL_DISABLED,
+  ]);
+  let preferredError: string | undefined;
+  for (const option of lowerOptions) {
+    if (result.status === "cancelled" || (result.status === "loaded" && result.result.ok))
+      return result;
+    const error =
+      result.status === "unresolved"
+        ? result.error
+        : result.result.ok
+          ? undefined
+          : result.result.error;
+    if (!error || !retryable.has(error)) {
+      if (
+        result.status === "unresolved" &&
+        error === ErrorCode.NO_PLUGIN_AVAILABLE &&
+        preferredError
+      ) {
+        return { ...result, error: preferredError };
+      }
+      return result;
+    }
+    if (
+      !preferredError ||
+      error === ErrorCode.PLUGIN_ACCESS_DENIED ||
+      (error === ErrorCode.PLUGIN_RATE_LIMITED && preferredError !== ErrorCode.PLUGIN_ACCESS_DENIED)
+    )
+      preferredError = error;
+    result = await loadTrackAtQuality(
+      track,
+      context,
+      autoPlay,
+      shouldContinue,
+      retryOnAnyFailure,
+      undefined,
+      undefined,
+      false,
+      option.id,
+      target.id,
+      blockedPlugins,
+    );
+  }
+  if (
+    result.status === "unresolved" &&
+    preferredError &&
+    [
+      ErrorCode.NO_PLUGIN_AVAILABLE,
+      ErrorCode.PLUGIN_QUALITY_UNSUPPORTED,
+      ErrorCode.URL_RESOLVE_FAILED,
+    ].includes(result.error as ErrorCode)
+  ) {
+    return { ...result, error: preferredError };
+  }
+  return result;
 };
 
 /**
@@ -577,6 +739,8 @@ const loadTrack = async (
             result: await load(transitionSource.source, true, track, {
               context,
               transitionResult,
+              shouldContinue: () => myToken === trackToken,
+              playbackSource: transitionSource.playbackSource,
               qualityProvenance: transitionSource.qualityProvenance,
               qualitySelection: transitionSource.qualitySelection,
             }),
@@ -591,7 +755,7 @@ const loadTrack = async (
             preloaded?.source,
             preloaded?.preparedId,
           );
-    if (loaded.status === "cancelled") return;
+    if (myToken !== trackToken || loaded.status === "cancelled") return;
     if (loaded.status === "unresolved") {
       const status = useStatusStore();
       status.currentSource = null;
@@ -639,6 +803,8 @@ const loadTrack = async (
  * @param shouldPlay - 先前是否处于播放状态
  * @param provenance - 先前已经接受的实际音源依据
  * @param selection - 当前未满足的请求目标，仍保留用于差异提示
+ * @param playbackSource - 先前已接受的播放方式和原提供者
+ * @param shouldContinue - 当前操作是否仍持有提交权
  * @returns 是否恢复成功
  */
 const restorePreviousSource = async (
@@ -648,14 +814,20 @@ const restorePreviousSource = async (
   shouldPlay: boolean,
   provenance: QualityProvenance | undefined,
   selection: string | undefined,
+  playbackSource: PlaybackSourceInfo | undefined,
+  shouldContinue: () => boolean,
 ): Promise<boolean> => {
+  if (!shouldContinue()) return false;
   const restored = await load(previousSource, false, track, {
     suppressErrorToast: true,
+    playbackSource,
+    shouldContinue,
     qualityProvenance: provenance,
     qualitySelection: selection,
   });
-  if (!restored.ok) return false;
-  if (resumePosition > 0) await seek(resumePosition);
+  if (!shouldContinue() || !restored.ok) return false;
+  if (resumePosition > 0) await seek(resumePosition, trackToken);
+  if (!shouldContinue()) return false;
   if (shouldPlay) await play();
   scheduleNextTrackPreload();
   return true;
@@ -681,6 +853,7 @@ export const reloadCurrentTrack = async (
   // 快照当前已接受的音源：显式切换失败时恢复，避免用户被留在停止态或无声降档
   const previousSource = status.currentSource;
   const previousProvenance = media.detail?.qualityProvenance;
+  const previousPlaybackSource = media.detail?.playbackSource;
   const previousQualityStatus = media.detail?.playbackQuality;
   // 抢占加载令牌，与 loadTrack 互相取消
   const myToken = ++trackToken;
@@ -714,6 +887,8 @@ export const reloadCurrentTrack = async (
         shouldPlay,
         previousProvenance,
         requested,
+        previousPlaybackSource,
+        () => myToken === trackToken,
       );
     } else status.trackLoading = false;
     return false;
@@ -731,7 +906,8 @@ export const reloadCurrentTrack = async (
   }
   // 没有任何提供者能交付所选目标：恢复先前音源并明确告知，不做无声降档
   if (loaded.qualityShortfall && forceNewQuality) return await failExplicitSwitch();
-  if (resumePosition > 0) await seek(resumePosition);
+  if (resumePosition > 0) await seek(resumePosition, myToken);
+  if (myToken !== trackToken) return true;
   if (shouldPlay) await play();
   if (loaded.qualityShortfall) {
     // 非显式切换拿到可播降档来源：如实提示，不按请求档位写入缓存
@@ -889,13 +1065,15 @@ export const isSeeking = (): boolean => seekTarget !== null;
 /**
  * 跳转到指定播放位置
  * @param posMs - 目标位置（毫秒）
+ * @param operationToken - 内部恢复操作持有的令牌，省略时视为用户主动跳转
  */
-export const seek = async (posMs: number): Promise<void> => {
+export const seek = async (posMs: number, operationToken?: number): Promise<void> => {
   const status = useStatusStore();
   // 歌曲加载中 seek 无意义：引擎此刻没有可 seek 的解码线程，
   // 且 seekTarget 残留会让加载完成后的 position 推送被持续丢弃
   if (status.trackLoading) return;
-  const token = invalidatePlaybackOperation();
+  if (operationToken !== undefined && operationToken !== trackToken) return;
+  const token = operationToken ?? invalidatePlaybackOperation();
   // 先冻结插值，再写入位置
   playback.setSeeking(true);
   status.position = posMs;
@@ -1074,9 +1252,13 @@ const resumeAfterTagWrite = async (
   invalidateNextTrackPreload();
   useMediaStore().setTrack(track, null);
   lyricLoader.beginLoad();
-  const result = await load(track.path, false, track);
+  const result = await load(track.path, false, track, {
+    playbackSource: { provider: "local" },
+    shouldContinue: () => myToken === trackToken,
+  });
   if (myToken !== trackToken || !result.ok) return;
-  if (resumeMs > 0) await seek(resumeMs);
+  if (resumeMs > 0) await seek(resumeMs, myToken);
+  if (myToken !== trackToken) return;
   if (wasPlaying) await play();
   scheduleNextTrackPreload();
 };
@@ -1273,6 +1455,7 @@ export const trySmartTransition = async (
       {
         meta: candidate.track,
         context: status.currentPlaybackContext,
+        playbackSource: prepared.source.playbackSource,
         qualityProvenance: prepared.source.qualityProvenance,
         qualitySelection: prepared.source.qualitySelection,
         autoPlay: true,
@@ -1704,10 +1887,11 @@ export const restoreLastTrack = async (): Promise<void> => {
     status.state = "idle";
     return;
   }
+  const myToken = ++trackToken;
   isRestoringLastTrack = true;
   pendingPlayAfterRestore = false;
   const lastPosition = status.position;
-  media.setTrack(lastTrack);
+  media.setTrack(lastTrack, null);
   media.setPlaybackContext(status.currentPlaybackContext);
   lyricLoader.beginLoad();
   try {
@@ -1715,11 +1899,13 @@ export const restoreLastTrack = async (): Promise<void> => {
       lastTrack,
       status.currentPlaybackContext,
       settings.system.player.autoPlay,
-      () => true,
+      () => myToken === trackToken,
     );
+    if (myToken !== trackToken || loaded.status === "cancelled") return;
     if (loaded.status === "loaded" && loaded.result.ok) {
       if (settings.system.player.rememberLastTrack && lastPosition > 0) {
-        await seek(lastPosition);
+        await seek(lastPosition, myToken);
+        if (myToken !== trackToken) return;
       }
       if (loaded.qualityShortfall) {
         // 未达请求档位的可播恢复：如实提示，不按请求档位写入缓存

@@ -7,6 +7,7 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import QualityTag from "@/components/ui/QualityTag.vue";
 import QualityStatusIndicator from "@/components/player/QualityStatusIndicator.vue";
+import PlaybackSourceDialog from "@/components/modals/PlaybackSourceDialog.vue";
 import {
   canNavigateToResource,
   navigateToResource,
@@ -32,6 +33,7 @@ const props = withDefaults(
 const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
+const sourceInfoOpen = ref(false);
 
 /** 加载中的歌曲 */
 const displayTrack = computed(() => media.track ?? status.currentTrack);
@@ -168,6 +170,7 @@ const alignItems = computed(() => {
     style="font-size: clamp(12px, calc(14 / 1080 * 100vh), 16px)"
     :class="alignItems"
   >
+    <PlaybackSourceDialog v-model:open="sourceInfoOpen" />
     <!-- 标题 -->
     <SMarquee fit class="max-w-full text-[2em] font-semibold leading-tight">
       {{ displayTrack.title }}
@@ -181,11 +184,14 @@ const alignItems = computed(() => {
     </div>
     <!-- 元信息标签行 -->
     <div class="flex items-center gap-1.5 text-[1em] my-1 text-cover/60">
-      <span
-        class="inline-flex h-[22px] items-center justify-center rounded-md border border-solid border-cover/30 px-1.5 text-[1em] leading-none"
+      <button
+        type="button"
+        :aria-label="t('player.sourceInfo.title')"
+        class="inline-flex h-[22px] cursor-pointer items-center justify-center rounded-md border border-solid border-cover/30 bg-transparent px-1.5 text-[1em] text-inherit font-inherit leading-none transition-colors hover:border-cover/60 focus-visible:outline focus-visible:outline-2"
+        @click="sourceInfoOpen = true"
       >
         {{ sourceLabel }}
-      </span>
+      </button>
       <span
         class="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-md border border-solid border-cover/30 px-1.5 text-[1em] leading-none transition-colors hover:border-cover/60"
         @click="status.audioInfoOpen = true"

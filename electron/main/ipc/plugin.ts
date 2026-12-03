@@ -19,8 +19,16 @@ import { searchPluginTracks } from "@main/plugins/search";
 import { fetchScript, fetchMarket } from "@main/plugins/net";
 import { broadcast } from "@main/utils/broadcast";
 import { coreLog } from "@main/utils/logger";
+import { onPluginUsageChanged, pluginUsageSnapshot } from "@main/database/pluginUsage";
 
+/** 注册插件管理、调用与独立统计接口 */
 export const registerPluginIpc = (): void => {
+  ipcMain.handle("plugin:usageSnapshot", (_event, pluginIds: unknown) => {
+    if (!Array.isArray(pluginIds) || !pluginIds.every((id) => typeof id === "string")) return null;
+    return pluginUsageSnapshot(pluginIds);
+  });
+  onPluginUsageChanged(() => broadcast("plugin:usageChanged", undefined, true));
+
   ipcMain.handle("plugin:list", async (_event, waitForPluginId?: string): Promise<PluginInfo[]> => {
     if (waitForPluginId) await pluginRegistry.getRuntime(waitForPluginId)?.initialLoad;
     return pluginRegistry.listInfo();

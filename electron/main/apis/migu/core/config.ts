@@ -22,6 +22,9 @@ export {
 /** 搜索接口基址 */
 export const MG_SEARCH_URL = "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do";
 
+/** 评论 stack 接口基址（2026-11 实测可用，queryType=1 同时回热评+最新） */
+export const MG_COMMENT_URL = "https://u.musicapp.migu.cn/MIGUM3.0/user/comment/stack/v1.0";
+
 /** 请求伪装头（该网关对 UA 敏感，非浏览器 UA 直接拒绝） */
 export const MG_HEADERS: Record<string, string> = {
   "User-Agent":

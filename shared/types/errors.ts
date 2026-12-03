@@ -44,11 +44,21 @@ export enum ErrorCode {
   /** 在线歌曲暂无可用官方音源 */
   NETEASE_UNAVAILABLE = "NETEASE_UNAVAILABLE",
 
+  // 插件音源相关
+  /** 插件音源访问被拒（登录态或凭证失效等全局权限问题，同轮降档可跳过该插件） */
+  PLUGIN_ACCESS_DENIED = "PLUGIN_ACCESS_DENIED",
+  /** 插件音源请求被限流（频率或额度限制，同轮降档可跳过该插件） */
+  PLUGIN_RATE_LIMITED = "PLUGIN_RATE_LIMITED",
+  /** 插件明确不支持目标音质档位（可尝试更低档位） */
+  PLUGIN_QUALITY_UNSUPPORTED = "PLUGIN_QUALITY_UNSUPPORTED",
+
   // 下载相关
   /** 下载内容无效（音源返回加密或损坏数据），已保留原文件 */
   DOWNLOAD_INVALID_FILE = "DOWNLOAD_INVALID_FILE",
   /** 下载实际音质低于目标档位，已保留原文件 */
   DOWNLOAD_QUALITY_NOT_MET = "DOWNLOAD_QUALITY_NOT_MET",
+  /** 下载来源未提供所选品牌档的有效档位证明，无法确认达标，已保留原文件 */
+  DOWNLOAD_QUALITY_UNCONFIRMED = "DOWNLOAD_QUALITY_UNCONFIRMED",
 
   // 标签编辑相关
   /** 读取文件标签失败 */

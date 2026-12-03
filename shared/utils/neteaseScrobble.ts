@@ -23,8 +23,12 @@ export interface NeteaseScrobbleTrack {
 export const neteaseScrobbleThresholdMs = (durationSec: number): number =>
   durationSec > 0 ? Math.min(durationSec / 2, 240) * 1000 : Infinity;
 
+/**
+ * 校验非零十进制标识
+ * @param value - 资源标识
+ */
 const asNumericId = (value: string | undefined): string | null =>
-  value && /^\d+$/.test(value) ? value : null;
+  value && /^\d+$/.test(value) && /[1-9]/.test(value) ? value : null;
 
 const toBitrate = (track: Track): number => {
   const bitRate = track.quality?.bitRate ?? 320;
@@ -56,7 +60,8 @@ export const toNeteaseScrobbleTrack = (
   context: PlaybackContext | undefined,
   durationMs: number,
 ): NeteaseScrobbleTrack | null => {
-  if (!track || track.source !== "netease") return null;
+  if (!track || track.source !== "netease" || !Number.isFinite(durationMs) || durationMs <= 0)
+    return null;
   const trackId = asNumericId(track.id);
   if (!trackId) return null;
   const voiceId = asNumericId(track.extId);
@@ -81,4 +86,18 @@ export const toNeteaseScrobbleTrack = (
     fee: track.fee ?? 0,
     durationSec: Math.round(durationMs / 1000),
   };
+};
+
+/**
+ * 严格校验业务响应，排除请求层包装的非 JSON 响应
+ * @param result - 请求层返回值
+ * @returns 接口是否明确接受
+ */
+export const isNeteaseScrobbleAccepted = (result: { status: number; body: unknown }): boolean => {
+  const body = result.body;
+  if (result.status !== 200 || !body || typeof body !== "object" || Array.isArray(body))
+    return false;
+  const value = body as Record<string, unknown>;
+  if ("raw" in value || value.msg === "parse failed") return false;
+  return value.code === 200 || (value.code === undefined && value.data === "success");
 };

@@ -12,9 +12,14 @@ const sources = shallowRef<CommentSource[]>([]);
 const sourceId = ref("");
 const activeTab = ref<"hot" | "new">("hot");
 const loadingCount = ref(0);
-const error = ref("");
+/** 来源列表加载失败信息（与各 tab 的评论错误分开） */
+const sourcesError = ref("");
+/** 各 tab 独立的错误信息，hot 失败不影响 new */
+const errors = reactive<Record<"hot" | "new", string>>({ hot: "", new: "" });
 const listScrollRef = ref<HTMLElement | null>(null);
 let loadingEpoch = 0;
+/** 打开代数：关闭/重开/重载来源时递增，丢弃迟到响应 */
+let openEpoch = 0;
 let suppressSourceRefresh = false;
 const pages = reactive<Record<"hot" | "new", MusicCommentPage>>({
   hot: { list: [], total: 0, page: 1, limit: 20 },
@@ -27,6 +32,11 @@ const pageCursors = reactive<Record<"hot" | "new", Record<number, string>>>({
 const requestTokens = reactive<Record<"hot" | "new", number>>({
   hot: 0,
   new: 0,
+});
+/** 最近一次请求的页码（失败时重试仍取该页，避免退回上一页丢 cursor） */
+const pendingPages = reactive<Record<"hot" | "new", number>>({
+  hot: 1,
+  new: 1,
 });
 
 const sourceOptions = computed(() =>
@@ -43,26 +53,72 @@ const tabs = computed(() =>
 
 const loading = computed(() => loadingCount.value > 0);
 const page = computed(() => pages[activeTab.value]);
+/** 当前激活 tab 的错误信息 */
+const activeError = computed(() => errors[activeTab.value]);
 const maxPage = computed(() =>
   Math.max(1, Math.ceil(page.value.total / Math.max(1, page.value.limit))),
 );
+/** 是否还有下一页：后端显式 hasMore=false 优先关闭，其余按 total/游标判断 */
+const canNext = computed(() => {
+  if (page.value.hasMore === false) return false;
+  return (
+    page.value.page < maxPage.value ||
+    page.value.hasMore === true ||
+    Boolean(pageCursors[activeTab.value][page.value.page + 1])
+  );
+});
 
+/**
+ * 生成请求上下文键（曲目 + 来源），用于丢弃换曲/换源后的迟到响应
+ * @param track - 当前曲目
+ * @param source - 评论源 id
+ * @returns 上下文键字符串
+ */
 const makeContextKey = (track: { id: string; extId?: string; source: string }, source: string) =>
   `${track.source}\n${track.id}\n${track.extId ?? ""}\n${source}`;
 
-const loadSources = async (): Promise<void> => {
-  sources.value = await window.api.comments.sources();
+/**
+ * 加载评论源列表并选中首选源
+ * 先把结果落在本地变量，校验 openEpoch 未过期后才写入状态，避免关闭后的迟到响应改状态
+ * @param epoch - 打开时捕获的代数
+ * @returns true 表示结果已写入状态；false 表示已过期应丢弃
+ */
+const loadSources = async (epoch: number): Promise<boolean> => {
+  const list = await window.api.comments.sources();
+  if (epoch !== openEpoch || !status.commentsOpen) return false;
   const track = status.commentsTrack;
-  const preferred = sources.value.find((source) => source.platform === track?.source);
+  const preferred = list.find((source) => source.platform === track?.source);
   const nextSource =
     preferred?.id ||
-    (sources.value.some((source) => source.id === sourceId.value) ? sourceId.value : "") ||
-    sources.value[0]?.id ||
+    (list.some((source) => source.id === sourceId.value) ? sourceId.value : "") ||
+    list[0]?.id ||
     "";
   suppressSourceRefresh = true;
+  sources.value = list;
   sourceId.value = nextSource;
   await nextTick();
   suppressSourceRefresh = false;
+  return true;
+};
+
+/** 首次打开：加载来源并拉取各 tab 首页；来源失败落 sourcesError */
+const openDialog = async (): Promise<void> => {
+  const epoch = ++openEpoch;
+  sourcesError.value = "";
+  try {
+    const applied = await loadSources(epoch);
+    if (!applied) return;
+  } catch (err) {
+    if (epoch !== openEpoch) return;
+    sourcesError.value = err instanceof Error ? err.message : String(err);
+    return;
+  }
+  await refresh();
+};
+
+/** 来源加载失败后的重试入口 */
+const reloadSources = (): void => {
+  void openDialog().catch(() => {});
 };
 
 const resetPages = (): void => {
@@ -74,6 +130,11 @@ const resetPages = (): void => {
   pageCursors.new = { 1: "" };
 };
 
+/**
+ * 拉取指定 tab 的指定页；token + 上下文键双重校验，迟到/串源响应一律丢弃
+ * @param type - 目标 tab
+ * @param pageNo - 页码，从 1 开始
+ */
 const loadPage = async (type: "hot" | "new", pageNo = 1): Promise<void> => {
   const track = status.commentsTrack;
   if (!track || !sourceId.value) return;
@@ -81,8 +142,9 @@ const loadPage = async (type: "hot" | "new", pageNo = 1): Promise<void> => {
   requestTokens[type] = token;
   const contextKey = makeContextKey(track, sourceId.value);
   const epoch = loadingEpoch;
+  pendingPages[type] = pageNo;
+  errors[type] = "";
   loadingCount.value += 1;
-  error.value = "";
   try {
     const result = await window.api.comments.get({
       sourceId: sourceId.value,
@@ -96,18 +158,39 @@ const loadPage = async (type: "hot" | "new", pageNo = 1): Promise<void> => {
     if (!status.commentsOpen || requestTokens[type] !== token) return;
     const currentTrack = status.commentsTrack;
     if (!currentTrack || makeContextKey(currentTrack, sourceId.value) !== contextKey) return;
-    pages[type] = result.data;
-    if (result.data.nextCursor) pageCursors[type][pageNo + 1] = result.data.nextCursor;
+    if (pageNo > 1 && result.data.list.length === 0) {
+      // 翻到超出末页的空页：保留上一页展示、清除该页起的游标并收紧翻页边界
+      const staleCursors = Object.keys(pageCursors[type])
+        .map(Number)
+        .filter((key) => key >= pageNo);
+      for (const key of staleCursors) delete pageCursors[type][key];
+      pages[type] = { ...pages[type], total: (pageNo - 1) * pages[type].limit, hasMore: false };
+    } else {
+      pages[type] = result.data;
+      if (result.data.nextCursor) pageCursors[type][pageNo + 1] = result.data.nextCursor;
+    }
+    pendingPages[type] = pages[type].page;
   } catch (err) {
     if (!status.commentsOpen || requestTokens[type] !== token) return;
-    error.value = err instanceof Error ? err.message : String(err);
-    toast.error(error.value);
+    errors[type] = err instanceof Error ? err.message : String(err);
+    toast.error(errors[type]);
   } finally {
     if (epoch === loadingEpoch) loadingCount.value = Math.max(0, loadingCount.value - 1);
   }
 };
 
+/** 重试当前 tab 最近一次请求的页码（保留原 cursor） */
+const retryPage = (): void => {
+  void loadPage(activeTab.value, pendingPages[activeTab.value] || page.value.page);
+};
+
+/**
+ * 重置两 tab 并重新拉取首页；推进 loadingEpoch 并清零计数，
+ * 旧来源仍在途的慢请求不再吊住 loading，也不影响新一轮计数
+ */
 const refresh = async (): Promise<void> => {
+  loadingEpoch += 1;
+  loadingCount.value = 0;
   resetPages();
   if (!supportedTabs.value.includes(activeTab.value)) activeTab.value = supportedTabs.value[0];
   await Promise.all(supportedTabs.value.map((type) => loadPage(type)));
@@ -115,8 +198,22 @@ const refresh = async (): Promise<void> => {
   listScrollRef.value?.scrollTo({ top: 0 });
 };
 
+/** 刷新按钮/来源切换的入口，吞掉异常避免 unhandled rejection */
+const safeRefresh = (): void => {
+  void refresh().catch(() => {});
+};
+
+/**
+ * 翻页：向后受 canNext 约束（hasMore=false 时拒绝），向前不低于第 1 页
+ * @param delta - 页码增量，1 为下一页，-1 为上一页
+ */
 const changePage = async (delta: number): Promise<void> => {
-  const next = Math.min(maxPage.value, Math.max(1, page.value.page + delta));
+  const next =
+    delta > 0
+      ? canNext.value
+        ? page.value.page + 1
+        : page.value.page
+      : Math.max(1, page.value.page - 1);
   if (next === page.value.page) return;
   await loadPage(activeTab.value, next);
   await nextTick();
@@ -125,22 +222,22 @@ const changePage = async (delta: number): Promise<void> => {
 
 watch(
   () => status.commentsOpen,
-  async (open) => {
+  (open) => {
     if (!open) {
+      openEpoch += 1;
       loadingEpoch += 1;
       loadingCount.value = 0;
       requestTokens.hot += 1;
       requestTokens.new += 1;
       return;
     }
-    await loadSources();
-    await refresh();
+    openDialog().catch(() => {});
   },
 );
 
 watch(sourceId, (next, prev) => {
   if (suppressSourceRefresh || !status.commentsOpen || !next || next === prev) return;
-  refresh().catch(() => {});
+  safeRefresh();
 });
 
 watch(activeTab, async (next, prev) => {
@@ -167,15 +264,11 @@ watch(activeTab, async (next, prev) => {
         <div class="min-w-0 flex-1">
           <STabs v-model="activeTab" :tabs="tabs" type="bar" size="medium" />
         </div>
-        <SButton variant="ghost" circle size="small" :loading="loading" @click="refresh">
+        <SButton variant="ghost" circle size="small" :loading="loading" @click="safeRefresh">
           <template #icon><IconLucideRefreshCw /></template>
         </SButton>
         <div class="w-28 shrink-0">
-          <SSelect
-            v-model="sourceId"
-            :options="sourceOptions"
-            :disabled="sources.length === 0 || loading"
-          />
+          <SSelect v-model="sourceId" :options="sourceOptions" :disabled="sources.length === 0" />
         </div>
       </div>
 
@@ -185,17 +278,29 @@ watch(activeTab, async (next, prev) => {
       >
         <div class="text-center text-on-surface-variant/60">
           <IconLucideMessageCircleOff class="mx-auto mb-4 size-14 opacity-30" />
-          <div class="text-sm">{{ t("comments.noSource") }}</div>
+          <template v-if="sourcesError">
+            <div class="text-sm">{{ sourcesError }}</div>
+            <SButton class="mt-3" variant="outline" @click="reloadSources">
+              {{ t("common.retry") }}
+            </SButton>
+          </template>
+          <div v-else class="text-sm">{{ t("comments.noSource") }}</div>
         </div>
       </div>
+      <template v-else-if="activeError && page.list.length === 0">
+        <div class="flex flex-1 flex-col items-center justify-center gap-3">
+          <div class="text-sm text-on-surface-variant">{{ activeError }}</div>
+          <SButton variant="outline" @click="retryPage">{{ t("common.retry") }}</SButton>
+        </div>
+      </template>
       <div
-        v-else-if="error && page.list.length === 0"
-        class="flex flex-1 flex-col items-center justify-center gap-3"
+        v-else-if="page.list.length === 0 && page.reason === 'no_match'"
+        class="flex flex-1 items-center justify-center text-on-surface-variant"
       >
-        <div class="text-sm text-on-surface-variant">{{ error }}</div>
-        <SButton variant="outline" @click="loadPage(activeTab, page.page)">
-          {{ t("common.retry") }}
-        </SButton>
+        <div class="text-center text-on-surface-variant/60">
+          <IconLucideMessageCircleOff class="mx-auto mb-4 size-14 opacity-30" />
+          <div class="text-sm">{{ t("comments.noMatch") }}</div>
+        </div>
       </div>
       <div
         v-else-if="page.list.length === 0 && loading"
@@ -216,6 +321,15 @@ watch(activeTab, async (next, prev) => {
         </div>
       </div>
       <div v-else ref="listScrollRef" class="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div
+          v-if="activeError"
+          class="mb-2 flex items-center justify-between gap-3 rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger"
+        >
+          <span class="min-w-0 truncate">{{ activeError }}</span>
+          <SButton size="small" variant="outline" @click="retryPage">
+            {{ t("common.retry") }}
+          </SButton>
+        </div>
         <div class="space-y-1.5">
           <SCard v-for="item in page.list" :key="item.id" size="small" radius="lg">
             <div class="flex gap-3">
@@ -296,7 +410,7 @@ watch(activeTab, async (next, prev) => {
           <SButton
             size="small"
             variant="secondary"
-            :disabled="page.page >= maxPage || loading"
+            :disabled="!canNext || loading"
             @click="changePage(1)"
           >
             {{ t("common.next") }}

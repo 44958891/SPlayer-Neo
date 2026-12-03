@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   cancel: vi.fn(),
   lyric: vi.fn(),
+  lookupInfo: vi.fn(),
 }));
 vi.mock("@/stores/settings", () => ({ useSettingsStore: () => mocks.settings }));
 vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
@@ -69,8 +70,12 @@ describe("下一曲真实预载", () => {
     mocks.candidate.track = { id: "next", source: "netease" };
     mocks.prepare.mockResolvedValue(true);
     mocks.cancel.mockResolvedValue(undefined);
+    mocks.lookupInfo.mockReset().mockResolvedValue(null);
     Object.assign(window, {
-      api: { player: { prepareNext: mocks.prepare, cancelPrepared: mocks.cancel } },
+      api: {
+        player: { prepareNext: mocks.prepare, cancelPrepared: mocks.cancel },
+        cache: { song: { lookupInfo: mocks.lookupInfo } },
+      },
     });
   });
 
@@ -108,7 +113,9 @@ describe("下一曲真实预载", () => {
       evidence: "plugin",
       level: "jymaster",
     };
+    mocks.lookupInfo.mockResolvedValueOnce({ path: "C:/cache/master.bin", qualityProvenance });
     mocks.resolve.mockResolvedValueOnce({
+      cacheKey: "o:netease:next:hq",
       source: "https://cdn/master.flac",
       provider: "plugin",
       fromCache: false,
@@ -126,6 +133,43 @@ describe("下一曲真实预载", () => {
       qualityProvenance,
       level: "jymaster",
     });
+  });
+
+  it.each(["旧插件", "无来源", "路径不匹配"])("缓存下载命中%s时不继承新解析插件", async (mode) => {
+    const provenance = {
+      provider: "plugin",
+      pluginId: "old-plugin",
+      evidence: "request",
+      level: "hq",
+    };
+    mocks.lookupInfo.mockResolvedValueOnce({
+      path: mode === "路径不匹配" ? "C:/cache/other.bin" : "C:/cache/old.bin",
+      qualityProvenance: mode === "无来源" ? undefined : provenance,
+    });
+    mocks.resolve.mockResolvedValueOnce({
+      source: "https://cdn/new.flac",
+      provider: "plugin",
+      pluginId: "new-plugin",
+      fromCache: false,
+      cacheKey: "o:netease:next:hq",
+      level: "jymaster",
+      qualityProvenance: { provider: "plugin", pluginId: "new-plugin", evidence: "plugin" },
+      playbackSource: { provider: "plugin", pluginId: "new-plugin" },
+      cacheRequest: vi.fn().mockResolvedValue("C:/cache/old.bin"),
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    const source = preloader.consumePreloadedTrack(mocks.candidate.track as Track)?.source;
+    expect(mocks.lookupInfo).toHaveBeenCalledWith("o:netease:next:hq");
+    expect(source?.provider).toBe("cache");
+    expect(source?.pluginId).toBe(mode === "旧插件" ? "old-plugin" : undefined);
+    expect(source?.playbackSource).toEqual(
+      mode === "旧插件"
+        ? { provider: "cache", originProvider: "plugin", pluginId: "old-plugin" }
+        : { provider: "cache" },
+    );
+    expect(source?.level).toBeUndefined();
   });
 
   it("解析返回空值后允许同一候选重新预载", async () => {

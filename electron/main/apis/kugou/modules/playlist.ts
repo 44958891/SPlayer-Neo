@@ -4,10 +4,11 @@
  * 接口：
  * - 歌单信息：GET http://mobilecdn.kugou.com/api/v3/special/info
  * - 歌单歌曲：GET http://mobilecdn.kugou.com/api/v3/special/song
+ * - 专辑补全：POST /kmr/v2/albums (openapi.kugou.com)
  */
 
 import { decodeName, fillCover } from "../core/config";
-import { kgRequest } from "../core/request";
+import { kgGatewayRequest, kgRequest } from "../core/request";
 import type { KGModule, KGSong, Quality } from "../core/types";
 
 interface RawSpecialInfo {
@@ -128,6 +129,11 @@ const normalizeSpecialSong = (raw: RawSpecialSong, fallbackCover?: string): KGSo
   };
 };
 
+/**
+ * 获取酷狗歌单并按专辑 ID 批量补全缺失名称，详情失败不影响歌曲列表
+ * @param params - 歌单 ID 参数
+ * @returns 歌单元数据与歌曲列表
+ */
 const playlist: KGModule = async (params) => {
   const id = String(params.id ?? params.specialid ?? params.special_id ?? "");
   if (!id) return { code: 400, message: "id required" };
@@ -147,6 +153,44 @@ const playlist: KGModule = async (params) => {
   const cover = fillCover(info.imgurl, 300);
   const coverOriginal = fillCover(info.imgurl, 480);
   const songs = rawSongs.map((s) => normalizeSpecialSong(s, info.imgurl));
+  const missingAlbumIds = [
+    ...new Set(
+      songs
+        .filter((song) => !song.album.trim())
+        .map((song) => String(song.albumId))
+        .filter((albumId) => /^[1-9][0-9]*$/.test(albumId)),
+    ),
+  ];
+  const albumNames = new Map<string, string>();
+
+  // 每批最多 50 张专辑，同时最多两批，复用上层歌单响应缓存
+  for (let offset = 0; offset < missingAlbumIds.length; offset += 100) {
+    await Promise.all(
+      [offset, offset + 50].map(async (start) => {
+        const ids = missingAlbumIds.slice(start, start + 50);
+        if (!ids.length) return;
+        const response = await kgGatewayRequest<{
+          data?: Array<{ album_id?: string | number; album_name?: string }>;
+        }>("/kmr/v2/albums", {
+          method: "POST",
+          data: {
+            data: ids.map((albumId) => ({ album_id: albumId })),
+            fields: "album_id,album_name",
+          },
+          headers: { "x-router": "openapi.kugou.com", "kg-tid": "255" },
+        }).catch(() => undefined);
+
+        for (const album of response?.data ?? []) {
+          const albumId = String(album.album_id ?? "");
+          const name = decodeName(album.album_name).trim();
+          if (ids.includes(albumId) && name) albumNames.set(albumId, name);
+        }
+      }),
+    );
+  }
+  for (const song of songs) {
+    if (!song.album.trim()) song.album = albumNames.get(String(song.albumId)) ?? "";
+  }
 
   return {
     code: 200,

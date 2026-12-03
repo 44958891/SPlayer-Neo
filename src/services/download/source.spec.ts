@@ -235,14 +235,14 @@ describe("下载源声明回执严检（真实解析链路）", () => {
     );
   });
 
-  it("QQ 母带：全部候选仅裸链接回执时早拒 DOWNLOAD_QUALITY_NOT_MET", async () => {
+  it("QQ 母带：全部候选仅裸链接回执时明确提示缺少档位证明", async () => {
     // 无任何声明达标者：解析器兜底返回裸链接，下载入口按声明缺失显式拒绝
     setupRealChain();
     mocks.pluginList = [txPlugin("ikun")];
     dispatchResolve({ ikun: nakedJymaster("https://p/ikun.flac") });
     mocks.pluginProbeUrl.mockResolvedValue(probeOk());
     const res = await resolveDownloadSource(trackOf("qqmusic"), "jymaster", "qqmusic:master");
-    expect(res).toEqual({ ok: false, errorCode: ErrorCode.DOWNLOAD_QUALITY_NOT_MET });
+    expect(res).toEqual({ ok: false, errorCode: ErrorCode.DOWNLOAD_QUALITY_UNCONFIRMED });
   });
 
   it("QQ 母带：声明候选探针硬拒时不落回裸链接，按探针拒绝收场", async () => {

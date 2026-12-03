@@ -40,6 +40,7 @@ import { store } from "@main/store";
 import { appName, getSongCacheDir } from "@main/utils/config";
 import * as songCache from "@main/services/songCache";
 import { validateQualityProvenance } from "@shared/utils/qualityProvenance";
+import { createPlaybackSourceInfo, validatePlaybackSourceInfo } from "@shared/utils/playbackSource";
 import { assessPlaybackQuality } from "@shared/utils/playbackQuality";
 import { findPlatformQuality } from "@shared/utils/platformQuality";
 import { parseArtists, parseAlbum, formatArtists, artistNames } from "@main/utils/metadata";
@@ -302,6 +303,7 @@ const completeTrackLoad = async (
 ) => {
   const authoritative = options.meta ?? null;
   let qualityProvenance = validateQualityProvenance(options.qualityProvenance);
+  let playbackSource = validatePlaybackSourceInfo(options.playbackSource);
   if (authoritative?.source === "local") {
     // 本地队列中的来源可能已过期，必须按当前文件重新匹配下载记录
     const knownFile = !authoritative.cuePath
@@ -309,7 +311,10 @@ const completeTrackLoad = async (
           await import("@main/services/downloadManager")
         ).lookupDownloadedFileInfoByPath(source)
       : null;
-    qualityProvenance = knownFile?.qualityProvenance;
+    qualityProvenance = validateQualityProvenance(knownFile?.qualityProvenance);
+    playbackSource = createPlaybackSourceInfo("local", qualityProvenance);
+  } else if (authoritative?.source === "streaming" && !playbackSource) {
+    playbackSource = createPlaybackSourceInfo("streaming");
   }
   if (seq !== loadSeq) return null;
   const autoPlay = options.autoPlay ?? true;
@@ -386,6 +391,7 @@ const completeTrackLoad = async (
     success: true as const,
     data: {
       detail: {
+        playbackSource,
         quality,
         qualityProvenance,
         playbackQuality,

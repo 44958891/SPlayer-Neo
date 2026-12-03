@@ -20,13 +20,17 @@ import {
   type PlaybackLogResource,
 } from "../core/playLog";
 
+/**
+ * 顺序提交 NCBL 日志，不重发已接受的 PLV
+ * @param query - 打卡参数与可选轮次校验
+ */
 const scrobbleV1: NeteaseModule = async (query) => {
   const resourceId = Number(query.id);
-  if (!resourceId || Number.isNaN(resourceId)) {
+  if (!Number.isSafeInteger(resourceId) || resourceId <= 0) {
     return { status: 400, body: { code: 400, msg: "缺少有效的资源 ID" }, cookie: [] };
   }
   const playTime = Number(query.time);
-  if (Number.isNaN(playTime) || playTime <= 0) {
+  if (!Number.isFinite(playTime) || playTime <= 0) {
     return { status: 400, body: { code: 400, msg: "缺少有效的 time (播放时长)" }, cookie: [] };
   }
 
@@ -72,8 +76,11 @@ const scrobbleV1: NeteaseModule = async (query) => {
     { time: ts, action: "_pld", data: buildPld(ctx, resource, source, played) },
   ]);
 
+  const isCurrent =
+    typeof query.isCurrent === "function" ? (query.isCurrent as () => boolean) : () => true;
   try {
-    const plv = await doUpload(ctx, metaJson, plvBody, cookieStr);
+    if (!isCurrent()) return { status: 409, body: { code: 409 }, cookie: [] };
+    const plv = await doUpload(ctx, metaJson, plvBody, cookieStr, isCurrent);
     if (!plv.success) {
       const rate = plv.respBody?.data?.rate;
       return {
@@ -87,7 +94,8 @@ const scrobbleV1: NeteaseModule = async (query) => {
       };
     }
 
-    const pld = await doUpload(ctx, metaJson, pldBody, cookieStr);
+    if (!isCurrent()) return { status: 409, body: { code: 409 }, cookie: [] };
+    const pld = await doUpload(ctx, metaJson, pldBody, cookieStr, isCurrent);
     if (!pld.success) {
       return {
         status: 502,
@@ -112,10 +120,10 @@ const scrobbleV1: NeteaseModule = async (query) => {
       },
       cookie: [],
     };
-  } catch (err) {
+  } catch {
     return {
       status: 502,
-      body: { code: 502, msg: `请求异常: ${err instanceof Error ? err.message : String(err)}` },
+      body: { code: 502, msg: "请求异常" },
       cookie: [],
     };
   }

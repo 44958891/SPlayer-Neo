@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { PluginInfo } from "@shared/types/plugin";
+import type { PluginInfo, PluginUsageEntry } from "@shared/types/plugin";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { isExternalUrl, openExternal } from "@/utils/url";
 import IconSettings2 from "~icons/lucide/settings-2";
 import IconRefreshCw from "~icons/lucide/refresh-cw";
 import IconTrash2 from "~icons/lucide/trash-2";
 
-const props = defineProps<{ info: PluginInfo; checking?: boolean }>();
+const props = defineProps<{ info: PluginInfo; checking?: boolean; usage?: PluginUsageEntry }>();
 
 const emit = defineEmits<{
   (event: "toggle", id: string, enabled: boolean): void;
@@ -108,9 +108,45 @@ const onMenuSelect = (key: string): void => {
       </STag>
     </template>
 
-    <!-- 错误信息 -->
-    <template v-if="info.status.state === 'error'" #extra>
-      <div class="rounded-md bg-red-500/10 px-2 py-1 text-xs text-red-500 break-all line-clamp-2">
+    <!-- 统计与错误共享同一个扩展插槽 -->
+    <template v-if="info.manifest.type !== 'control' || info.status.state === 'error'" #extra>
+      <div
+        v-if="info.manifest.type !== 'control'"
+        class="text-xs text-on-surface-variant/70"
+        :title="t('settings.plugins.usage.hint')"
+      >
+        <div class="flex flex-wrap gap-x-3 font-medium">
+          <span>{{ t("settings.plugins.usage.today", { count: usage?.today.calls ?? "—" }) }}</span>
+          <span>{{ t("settings.plugins.usage.total", { count: usage?.total.calls ?? "—" }) }}</span>
+        </div>
+        <div class="mt-1 text-[11px] opacity-75">
+          {{
+            t("settings.plugins.usage.outcomes", {
+              todaySuccess: usage?.today.success ?? "—",
+              todayFailure: usage?.today.failure ?? "—",
+              totalSuccess: usage?.total.success ?? "—",
+              totalFailure: usage?.total.failure ?? "—",
+            })
+          }}
+        </div>
+        <div class="mt-1 text-[11px] opacity-75">
+          {{
+            t("settings.plugins.usage.unsettled", {
+              today: usage
+                ? Math.max(0, usage.today.calls - usage.today.success - usage.today.failure)
+                : "—",
+              total: usage
+                ? Math.max(0, usage.total.calls - usage.total.success - usage.total.failure)
+                : "—",
+            })
+          }}
+        </div>
+        <div class="mt-1 text-[11px] opacity-65">{{ t("settings.plugins.usage.hint") }}</div>
+      </div>
+      <div
+        v-if="info.status.state === 'error'"
+        class="rounded-md bg-red-500/10 px-2 py-1 text-xs text-red-500 break-all line-clamp-2"
+      >
         {{ info.status.error.message }}
       </div>
     </template>

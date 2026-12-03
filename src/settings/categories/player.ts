@@ -1,5 +1,6 @@
 import { useSettingsStore } from "@/stores/settings";
 import type { SettingCategory } from "@/types/settings-schema";
+import NeteaseScrobbleStatus from "@/components/settings/custom/NeteaseScrobbleStatus.vue";
 import DeviceSelector from "@/components/settings/custom/DeviceSelector.vue";
 import PlatformQualityConfig from "@/components/settings/custom/PlatformQualityConfig.vue";
 import { isWin } from "@/utils/config";
@@ -170,6 +171,12 @@ const playerCategory: SettingCategory = {
       id: "scrobble",
       tag: { text: "Beta" },
       items: [
+        {
+          key: "neteaseScrobbleStatus",
+          type: "custom",
+          component: NeteaseScrobbleStatus,
+          fullWidth: true,
+        },
         {
           key: "neteaseScrobbleEnabled",
           type: "switch",

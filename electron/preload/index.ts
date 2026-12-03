@@ -1,4 +1,5 @@
 import os from "os";
+import type { NeteaseScrobbleStatus } from "@shared/types/neteaseScrobble";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
 import type { ExternalApiStatus, McpStatus, TaskbarLyricSettings } from "@shared/types/settings";
@@ -430,6 +431,18 @@ const api = {
       subscribe<TaskbarLyricSettings>("taskbarLyric:configChange", callback),
   },
   plugins: {
+    /** 批量读取插件聚合统计
+     * @param pluginIds - 插件标识列表
+     */
+    usageSnapshot: (pluginIds) => ipcRenderer.invoke("plugin:usageSnapshot", pluginIds),
+    /** 订阅合并后的统计失效通知
+     * @param callback - 失效回调
+     * @returns 取消订阅函数
+     */
+    onUsageChanged: (callback) => {
+      ipcRenderer.removeAllListeners("plugin:usageChanged");
+      return subscribe<void>("plugin:usageChanged", callback);
+    },
     // 列出所有已安装插件
     list: (waitForPluginId) => ipcRenderer.invoke("plugin:list", waitForPluginId),
     // 从指定路径导入插件
@@ -791,6 +804,20 @@ const api = {
     onEvent: (callback: (event: RecognitionEvent) => void) => {
       ipcRenderer.removeAllListeners("recognition:event");
       return subscribe<RecognitionEvent>("recognition:event", callback);
+    },
+  },
+  neteaseScrobble: {
+    /** 读取脱敏打卡状态及累计时长快照 */
+    getStatus: (): Promise<NeteaseScrobbleStatus> =>
+      ipcRenderer.invoke("neteaseScrobble:getStatus"),
+    /**
+     * 订阅打卡状态转换
+     * @param callback - 状态回调
+     * @returns 取消订阅函数
+     */
+    onStatus: (callback: (status: NeteaseScrobbleStatus) => void) => {
+      ipcRenderer.removeAllListeners("neteaseScrobble:status");
+      return subscribe<NeteaseScrobbleStatus>("neteaseScrobble:status", callback);
     },
   },
   lastfm: {

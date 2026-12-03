@@ -41,6 +41,8 @@ export interface RequestOptions {
   e_r?: boolean;
   /** 强制附加 anti-cheat token（如 "v3"） */
   checkToken?: string | boolean;
+  /** 每次实际发送前校验业务轮次，失效后停止重试 */
+  isCurrent?: () => boolean;
 }
 
 /** 响应统一结构 */
@@ -300,6 +302,13 @@ export const createRequest = async (
   const maxAttempts = 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (options.isCurrent && !options.isCurrent()) {
+      throw new NeteaseRequestError({
+        status: 409,
+        body: { code: 409, msg: "打卡轮次已失效" },
+        cookie: [],
+      });
+    }
     try {
       res = await fetchWithProxy(url, {
         method: "POST",

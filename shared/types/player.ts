@@ -156,8 +156,18 @@ export interface PlaybackQueueItem {
   context?: PlaybackContext;
 }
 
+/** 实际播放方式与有据可查的原提供者，不保存播放地址或历史版本猜测 */
+export interface PlaybackSourceInfo {
+  provider: "official" | "plugin" | "cache" | "download" | "local" | "streaming";
+  originProvider?: "official" | "plugin" | "streaming";
+  pluginId?: string;
+  /** 当前可确认的 manifest 快照，不代表缓存或下载时使用的历史版本 */
+  pluginManifest?: { name?: string; version?: string };
+}
+
 /** 歌曲详细信息 */
 export interface TrackDetail {
+  playbackSource?: PlaybackSourceInfo;
   quality: AudioQuality;
   qualityProvenance?: QualityProvenance;
   /** 当前加载的请求目标与实际档位是否一致 */
@@ -196,6 +206,8 @@ export interface LoadResult {
 
 /** player:load 的可选参数 */
 export interface LoadOptions {
+  /** 本次解析确认的播放方式与原提供者 */
+  playbackSource?: PlaybackSourceInfo;
   /** 待消费的原生预载槽位代次 */
   preparedId?: string;
   /** 是否自动播放，默认 true */

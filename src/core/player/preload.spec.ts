@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "@shared/types/player";
+import type { Track, TrackDetail } from "@shared/types/player";
 import type { QualityProvenance } from "@shared/types/quality";
 
 const mocks = vi.hoisted(() => {
   const track = { id: "next", source: "netease", title: "Next", artists: [], duration: 1000 };
   const media = {
     track: { ...track, id: "old" },
+    detail: undefined as TrackDetail | undefined,
     setPlaybackContext: vi.fn(),
     enrichTrack: vi.fn(),
     updateLyricIndex: vi.fn(),
@@ -15,6 +16,8 @@ const mocks = vi.hoisted(() => {
   return {
     track,
     transitionPreference: "standard" as "conservative" | "standard" | "eager",
+    songLevel: "hq" as import("@shared/types/quality").QualityLevel,
+    songQualitySelection: undefined as string | undefined,
     media,
     status: {
       currentTrack: { ...track, id: "old" },
@@ -51,7 +54,13 @@ vi.mock("./stats", () => ({ installPlayStats: vi.fn(), onTrackEnded: mocks.onTra
 vi.mock("@/stores/settings", () => ({
   useSettingsStore: () => ({
     preset: { skipKeywordsSongs: false, skipTrackKeywords: [] },
-    player: { transitionMode: "crossfade", transitionPreference: mocks.transitionPreference },
+    system: { player: { autoPlay: false, rememberLastTrack: true } },
+    player: {
+      transitionMode: "crossfade",
+      transitionPreference: mocks.transitionPreference,
+      songLevel: mocks.songLevel,
+      songQualitySelection: mocks.songQualitySelection,
+    },
   }),
 }));
 vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
@@ -66,7 +75,7 @@ vi.mock("@/stores/media", () => ({
 vi.mock("@/stores/streaming", () => ({ useStreamingStore: vi.fn() }));
 vi.mock("@/stores/plugins", () => ({ usePluginsStore: vi.fn() }));
 vi.mock("@/stores/history", () => ({ useHistoryStore: () => ({ record: vi.fn() }) }));
-vi.mock("@/stores/library", () => ({ useLibraryStore: vi.fn() }));
+vi.mock("@/stores/library", () => ({ useLibraryStore: () => ({ applyTrackUpdates: vi.fn() }) }));
 vi.mock("@/stores/queue", () => ({
   queue: { value: [{ ...mocks.track, id: "old" }, mocks.track] },
   queueLength: { value: 2 },
@@ -125,7 +134,10 @@ describe("切歌消费真实预载", () => {
     vi.clearAllMocks();
     // 模块转换属于测试准备，避免首个用例超时后在下一用例继续消费异步回包
     await import("./index");
+    mocks.songLevel = "hq";
+    mocks.songQualitySelection = undefined;
     mocks.media.track = { ...mocks.track, id: "old" };
+    mocks.media.detail = undefined;
     mocks.status.currentTrack = { ...mocks.track, id: "old" };
     mocks.status.playIndex = 0;
     mocks.load.mockResolvedValue({
@@ -214,6 +226,7 @@ describe("切歌消费真实预载", () => {
   });
 
   it("换源耗尽时保留原加载错误，不替换为缺少插件", async () => {
+    mocks.songLevel = "lq";
     mocks.resolve.mockResolvedValueOnce({
       source: "https://music/next",
       fromCache: false,
@@ -260,6 +273,7 @@ describe("切歌消费真实预载", () => {
       fromCache: false,
       provider: "plugin",
       pluginId: "p",
+      playbackSource: { provider: "plugin", originProvider: "plugin", pluginId: "p" },
       qualityProvenance,
     };
     mocks.consume.mockReturnValue(preloaded ? { preparedId: "quality-slot", source } : null);
@@ -268,8 +282,145 @@ describe("切歌消费真实预载", () => {
     await playFrom([mocks.track as Track]);
     expect(mocks.load).toHaveBeenCalledWith(
       source.source,
-      expect.objectContaining({ qualityProvenance }),
+      expect.objectContaining({ qualityProvenance, playbackSource: source.playbackSource }),
     );
+  });
+
+  it.each(["成功", "失败", "冷恢复"])("B仍在解析时丢弃A迟到的%s加载回包", async (mode) => {
+    let finishA!: (value: unknown) => void;
+    let finishB!: (value: unknown) => void;
+    mocks.consume.mockReturnValue(null);
+    mocks.resolve
+      .mockReset()
+      .mockResolvedValueOnce({
+        source: "a",
+        provider: "plugin",
+        fromCache: false,
+        playbackSource: { provider: "plugin", pluginId: "a" },
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishB = resolve;
+          }),
+      );
+    mocks.load.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishA = resolve;
+        }),
+    );
+    const player = await import("./index");
+    mocks.status.currentTrack = { ...mocks.track, id: "a" };
+    const a =
+      mode === "冷恢复"
+        ? player.restoreLastTrack()
+        : player.playFrom([mocks.status.currentTrack as Track]);
+    await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledOnce());
+    mocks.status.currentTrack = { ...mocks.track, id: "b" };
+    const b = player.playFrom([mocks.status.currentTrack as Track]);
+    await vi.waitFor(() => expect(mocks.resolve).toHaveBeenCalledTimes(2));
+    finishA(
+      mode !== "失败"
+        ? {
+            success: true,
+            data: {
+              detail: { playbackSource: { provider: "plugin", pluginId: "a" } },
+              mediaInfo: { duration: 1000 },
+            },
+          }
+        : { success: false, error: "FILE_DECODE_ERROR" },
+    );
+    await a;
+    expect(mocks.media.enrichTrack).not.toHaveBeenCalled();
+    expect(mocks.media.track.id).toBe("b");
+    expect(mocks.status.trackLoading).toBe(true);
+    finishB({
+      source: "b",
+      provider: "official",
+      fromCache: false,
+      playbackSource: { provider: "official" },
+    });
+    await b;
+    expect(mocks.media.enrichTrack).toHaveBeenCalledOnce();
+  });
+
+  it("冷恢复重新解析并提交本次实际来源", async () => {
+    mocks.status.currentTrack = mocks.track;
+    mocks.status.position = 0;
+    mocks.resolve.mockResolvedValueOnce({
+      source: "restored",
+      provider: "cache",
+      fromCache: true,
+      playbackSource: { provider: "cache", originProvider: "plugin", pluginId: "restored-plugin" },
+    });
+    const player = await import("./index");
+    await player.restoreLastTrack();
+    expect(mocks.load).toHaveBeenCalledWith(
+      "restored",
+      expect.objectContaining({
+        playbackSource: {
+          provider: "cache",
+          originProvider: "plugin",
+          pluginId: "restored-plugin",
+        },
+      }),
+    );
+  });
+
+  it.each(["重载", "冷恢复"])("%s等待seek期间停止后迟到seek不得续播", async (mode) => {
+    let finishSeek!: (value: { success: boolean }) => void;
+    const seek = vi.fn(
+      () =>
+        new Promise<{ success: boolean }>((resolve) => {
+          finishSeek = resolve;
+        }),
+    );
+    const play = vi.fn().mockResolvedValue({ success: true });
+    Object.assign(window.api.player, { seek, play });
+    mocks.status.position = 500;
+    mocks.status.currentTrack = mocks.track;
+    mocks.consume.mockReturnValue(null);
+    mocks.resolve.mockResolvedValueOnce({
+      source: "restore",
+      provider: "official",
+      fromCache: false,
+    });
+    const player = await import("./index");
+    const pending = mode === "重载" ? player.reloadCurrentTrack(true) : player.restoreLastTrack();
+    await vi.waitFor(() => expect(seek).toHaveBeenCalledOnce());
+    if (mode === "冷恢复") await player.play();
+    await player.stop();
+    finishSeek({ success: true });
+    await pending;
+    expect(play).not.toHaveBeenCalled();
+    expect(mocks.status.state).toBe("stopped");
+  });
+
+  it("本地标签重载携带local来源并在成功提交前验证所属操作", async () => {
+    const local = { ...mocks.track, source: "local", path: "C:/music/song.flac" } as Track;
+    mocks.media.track = local as typeof mocks.track;
+    mocks.status.currentTrack = local as typeof mocks.track;
+    mocks.status.position = 0;
+    mocks.status.isPlaying = false;
+    Object.assign(window.api, {
+      library: {
+        writeTags: vi.fn().mockResolvedValue({
+          success: true,
+          data: [{ success: true, path: local.path, track: local }],
+        }),
+      },
+    });
+    const player = await import("./index");
+    await player.saveTrackTags([{ path: local.path!, title: "Updated" }]);
+    expect(mocks.load).toHaveBeenCalledWith(
+      local.path,
+      expect.objectContaining({
+        autoPlay: false,
+        playbackSource: { provider: "local" },
+      }),
+    );
+    expect(mocks.media.enrichTrack).toHaveBeenCalledOnce();
   });
 
   it("准备完成的槽位直接交给 load，不能先 stop 清除它", async () => {
@@ -380,6 +531,7 @@ describe("交叉过渡的队列交接", () => {
     // 模块转换属于测试准备，避免首个用例超时后在下一用例继续消费异步回包
     await import("./index");
     mocks.media.track = { ...mocks.track, id: "old" };
+    mocks.media.detail = undefined;
     mocks.status.currentTrack = { ...mocks.track, id: "old" };
     mocks.status.playIndex = 0;
     mocks.status.duration = 10000;
@@ -420,6 +572,7 @@ describe("交叉过渡的队列交接", () => {
         source: "C:/cache/spatial.bin",
         fromCache: true,
         provider: "cache",
+        playbackSource: { provider: "cache", originProvider: "official" },
         qualityProvenance,
       },
     });
@@ -430,7 +583,10 @@ describe("交叉过渡的队列交接", () => {
       "C:/cache/spatial.bin",
       5000,
       "standard",
-      expect.objectContaining({ qualityProvenance }),
+      expect.objectContaining({
+        qualityProvenance,
+        playbackSource: { provider: "cache", originProvider: "official" },
+      }),
     );
   });
 
@@ -688,6 +844,7 @@ describe("播放档位校验与降档兜底", () => {
     // 模块转换属于测试准备，避免首个用例超时后在下一用例继续消费异步回包
     await import("./index");
     mocks.media.track = { ...mocks.track, id: "old" };
+    mocks.media.detail = undefined;
     mocks.status.currentTrack = mocks.track;
     mocks.status.playIndex = 0;
     mocks.status.position = 0;
@@ -788,6 +945,7 @@ describe("播放档位校验与降档兜底", () => {
         source: "https://music/official",
         fromCache: false,
         provider: "official",
+        playbackSource: { provider: "official", originProvider: "official" },
         qualitySelection: "netease:jymaster",
       })
       .mockResolvedValueOnce({
@@ -816,6 +974,22 @@ describe("播放档位校验与降档兜底", () => {
   it("显式重载无提供者达标时恢复先前音源并提示目标不可达", async () => {
     mocks.status.position = 5000;
     mocks.status.currentSource = "https://music/old";
+    const previousPlaybackSource = {
+      provider: "cache" as const,
+      originProvider: "plugin" as const,
+      pluginId: "previous-plugin",
+    };
+    mocks.media.detail = {
+      quality: {
+        codec: "flac",
+        sampleRate: 44100,
+        bitsPerSample: 16,
+        bitRate: 900000,
+        channels: 2,
+      },
+      externalLyrics: [],
+      playbackSource: previousPlaybackSource,
+    };
     mocks.resolve.mockResolvedValue({
       source: "https://music/new",
       fromCache: false,
@@ -838,7 +1012,7 @@ describe("播放档位校验与降档兜底", () => {
     // 恢复加载为暂停态续播（autoPlay=false）；suppressErrorToast 是运行时选项不随 IPC 下发
     expect(mocks.load).toHaveBeenCalledWith(
       "https://music/old",
-      expect.objectContaining({ autoPlay: false }),
+      expect.objectContaining({ autoPlay: false, playbackSource: previousPlaybackSource }),
     );
     expect(seek).toHaveBeenCalledWith(5000);
     expect(play).toHaveBeenCalledOnce();
@@ -947,5 +1121,188 @@ describe("播放档位校验与降档兜底", () => {
       "C:/cache/next.bin",
       expect.objectContaining({ preparedId: "slot", qualitySelection: "netease:jymaster" }),
     );
+  });
+  it("普通播放母带取链失败后逐档请求，保留原目标并展示实际音质", async () => {
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "netease:jymaster";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      if (options.qualitySelection === "netease:lossless")
+        return Promise.resolve({
+          source: "https://music/fallback-flac",
+          provider: "plugin",
+          pluginId: "ikun",
+          qualitySelection: "netease:lossless",
+          cacheRequest: vi.fn(),
+        });
+      options.onError("PLUGIN_QUALITY_UNSUPPORTED");
+      return Promise.resolve(null);
+    });
+    mocks.load.mockResolvedValue(okResult({ playbackQuality: below }));
+    const { playFrom } = await import("./index");
+    const { toast } = await import("@/composables/useToast");
+    const cacheScheduler = await import("@/services/cacheScheduler");
+    await playFrom([mocks.track as Track]);
+    expect(mocks.resolve.mock.calls.map((call) => call[1].qualitySelection)).toEqual([
+      undefined,
+      "netease:hires",
+      "netease:lossless",
+    ]);
+    expect(mocks.load).toHaveBeenCalledExactlyOnceWith(
+      "https://music/fallback-flac",
+      expect.objectContaining({ qualitySelection: "netease:jymaster" }),
+    );
+    expect(toast.warning).toHaveBeenCalledOnce();
+    expect(cacheScheduler.schedule).not.toHaveBeenCalled();
+    expect(mocks.songQualitySelection).toBe("netease:jymaster");
+  });
+
+  it("手动切档失败不尝试低档，恢复先前播放来源", async () => {
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "netease:jymaster";
+    mocks.status.currentSource = "https://music/previous";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      options.onError("PLUGIN_QUALITY_UNSUPPORTED");
+      return Promise.resolve(null);
+    });
+    mocks.load.mockResolvedValue(okResult({}));
+    const { reloadCurrentTrack } = await import("./index");
+    expect(await reloadCurrentTrack(false, true)).toBe(false);
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    expect(mocks.resolve.mock.calls[0][1].qualitySelection).toBeUndefined();
+    expect(mocks.load).toHaveBeenCalledWith("https://music/previous", expect.anything());
+  });
+
+  it("跨档重新尝试同一插件，权限失败插件仅在本次播放内跳过", async () => {
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "netease:jymaster";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      if (!options.qualitySelection) {
+        options.onPluginBlocked("denied", "PLUGIN_ACCESS_DENIED");
+        options.onError("PLUGIN_ACCESS_DENIED");
+        return Promise.resolve(null);
+      }
+      expect(options.skipPluginIds).toEqual(["denied"]);
+      return Promise.resolve({
+        source: "https://music/ikun-hires",
+        provider: "plugin",
+        pluginId: "ikun",
+      });
+    });
+    mocks.load.mockResolvedValue(okResult({ playbackQuality: below }));
+    const { playFrom } = await import("./index");
+    await playFrom([mocks.track as Track]);
+    expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    expect(mocks.load).toHaveBeenCalledOnce();
+  });
+
+  it("网络或设备失败不触发多档请求", async () => {
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "netease:jymaster";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      options.onError("NETWORK_TIMEOUT");
+      return Promise.resolve(null);
+    });
+    const { playFrom } = await import("./index");
+    await playFrom([mocks.track as Track]);
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it("低档尝试过程中切歌会取消旧请求，不再加载旧歌", async () => {
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "netease:jymaster";
+    let finish!: (value: unknown) => void;
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      if (!options.qualitySelection) {
+        options.onError("PLUGIN_QUALITY_UNSUPPORTED");
+        return Promise.resolve(null);
+      }
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const { playFrom, stop } = await import("./index");
+    const pending = playFrom([mocks.track as Track]);
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await stop();
+    finish({ source: "https://music/late", provider: "plugin", pluginId: "ikun" });
+    await pending;
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it("QQ 母带失败后可通过同一 IKUN 插件的 FLAC 播放", async () => {
+    const track: Track = { ...mocks.track, source: "qqmusic" } as Track;
+    mocks.status.currentTrack = track as typeof mocks.track;
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "qqmusic:master";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      if (options.qualitySelection === "qqmusic:F000")
+        return Promise.resolve({
+          source: "https://music/qq-flac",
+          provider: "plugin",
+          pluginId: "ikun",
+          qualitySelection: "qqmusic:F000",
+        });
+      options.onError("PLUGIN_QUALITY_UNSUPPORTED");
+      return Promise.resolve(null);
+    });
+    mocks.load.mockResolvedValue(
+      okResult({
+        playbackQuality: {
+          selection: "qqmusic:master",
+          platform: "qqmusic",
+          state: "below",
+          actualLevel: "lossless",
+        },
+      }),
+    );
+    const { playFrom } = await import("./index");
+    await playFrom([track]);
+    expect(mocks.resolve.mock.calls.map((call) => call[1].qualitySelection)).toEqual([
+      undefined,
+      "qqmusic:AI00",
+      "qqmusic:F000",
+    ]);
+    expect(mocks.load).toHaveBeenCalledExactlyOnceWith(
+      "https://music/qq-flac",
+      expect.objectContaining({ qualitySelection: "qqmusic:master" }),
+    );
+    expect(mocks.status.state).toBe("playing");
+  });
+
+  it("降档耗尽后保留权限错误，不替换成没有插件", async () => {
+    mocks.songLevel = "jymaster";
+    mocks.songQualitySelection = "netease:jymaster";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      if (!options.qualitySelection) {
+        options.onPluginBlocked("denied", "PLUGIN_ACCESS_DENIED");
+        options.onError("PLUGIN_ACCESS_DENIED");
+      } else options.onError("NO_PLUGIN_AVAILABLE");
+      return Promise.resolve(null);
+    });
+    const { playFrom } = await import("./index");
+    const { handleError } = await import("@/utils/errors");
+    await playFrom([mocks.track as Track]);
+    expect(handleError).toHaveBeenCalledExactlyOnceWith("PLUGIN_ACCESS_DENIED");
+    expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it("每档都无资源时有限收敛，不高于原目标且不尝试音效档", async () => {
+    mocks.songLevel = "lossless";
+    mocks.songQualitySelection = "netease:lossless";
+    mocks.resolve.mockReset().mockImplementation((_track, options) => {
+      options.onError("URL_RESOLVE_FAILED");
+      return Promise.resolve(null);
+    });
+    const { playFrom } = await import("./index");
+    await playFrom([mocks.track as Track]);
+    expect(mocks.resolve.mock.calls.map((call) => call[1].qualitySelection)).toEqual([
+      undefined,
+      "netease:exhigh",
+      "netease:higher",
+      "netease:standard",
+    ]);
+    expect(mocks.load).not.toHaveBeenCalled();
   });
 });

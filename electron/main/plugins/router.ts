@@ -33,6 +33,7 @@ import { platformFromSourceKey } from "@shared/utils/qualityProvenance";
 import { pluginRegistry, type PluginRuntime } from "./registry";
 import { pluginHost } from "./host-process";
 import { pluginLog } from "@main/utils/logger";
+import { pluginUsageDay, recordPluginUsage } from "@main/database/pluginUsage";
 
 let reqSeq = 0;
 const nextRequestId = (): string => `r${Date.now().toString(36)}-${++reqSeq}`;
@@ -53,9 +54,16 @@ const callOn = <T>(
     );
   }
   const requestId = nextRequestId();
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
+  const day = pluginUsageDay();
+  let counted = false;
+  const result = new Promise<T>((resolve, reject) => {
+    /** 统一释放在途请求，阻止迟到结果重新结算 */
+    const cleanup = (): void => {
+      clearTimeout(timer);
       rt.pending.delete(requestId);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
       pluginHost.sendCancel(id, requestId);
       reject(
         Object.assign(new Error(`plugin ${id} request timeout`), {
@@ -64,12 +72,61 @@ const callOn = <T>(
       );
     }, timeoutMs);
     rt.pending.set(requestId, {
-      resolve: (v) => resolve(v as T),
-      reject,
+      resolve: (value) => {
+        cleanup();
+        resolve(value as T);
+      },
+      reject: (error) => {
+        cleanup();
+        reject(error);
+      },
       timer,
     });
-    pluginHost.sendCall(id, requestId, action, params);
+    try {
+      if (!pluginHost.sendCall(id, requestId, action, params)) {
+        cleanup();
+        reject(
+          Object.assign(new Error(`plugin ${id} call not dispatched`), {
+            code: PluginErrorCodes.NOT_READY,
+          }),
+        );
+        return;
+      }
+    } catch (error) {
+      cleanup();
+      reject(error);
+      return;
+    }
+    if (action === "musicUrl") counted = recordPluginUsage(id, day, "calls");
   });
+  return result.then(
+    (value) => {
+      if (counted) {
+        const url = (value as MusicUrlRes | undefined)?.url;
+        const outcome = typeof url === "string" && url.trim() ? "success" : "failure";
+        if (!recordPluginUsage(id, day, outcome)) {
+          pluginLog.warn(
+            "[plugin-usage] outcome not persisted; count remains unknown",
+            id,
+            day,
+            outcome,
+          );
+        }
+      }
+      return value;
+    },
+    (error) => {
+      if (counted && !recordPluginUsage(id, day, "failure")) {
+        pluginLog.warn(
+          "[plugin-usage] outcome not persisted; count remains unknown",
+          id,
+          day,
+          "failure",
+        );
+      }
+      throw error;
+    },
+  );
 };
 
 export const resolveUrl = async (args: PluginResolveUrlArgs): Promise<MusicUrlRes> => {

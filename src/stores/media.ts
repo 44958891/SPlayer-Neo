@@ -25,6 +25,9 @@ export const useMediaStore = defineStore("media", () => {
   /** 当前歌曲详细信息 */
   const detail = shallowRef<TrackDetail | null>(null);
 
+  /** 仅展示成功加载提交的实际来源，不从持久化曲目推断 */
+  const playbackSource = computed(() => detail.value?.playbackSource);
+
   /** 当前选中的歌词数据 */
   const activeLyric = ref<LyricData>(null);
 
@@ -254,6 +257,7 @@ export const useMediaStore = defineStore("media", () => {
   return {
     track,
     playbackContext,
+    playbackSource,
     detail,
     activeLyric,
     lyricContent,

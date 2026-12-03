@@ -179,6 +179,18 @@ const SUBMIT_URL = "https://github.com/SPlayer-Dev/plugins/issues/new/choose";
 
 /** 已安装 / 插件市场 切换 */
 const tab = ref("installed");
+const usageMounted = ref(false);
+watchEffect(() => pluginsStore.setUsageActive(usageMounted.value && tab.value === "installed"));
+onMounted(() => {
+  usageMounted.value = true;
+});
+onActivated(() => {
+  usageMounted.value = true;
+});
+onDeactivated(() => {
+  usageMounted.value = false;
+});
+onBeforeUnmount(() => pluginsStore.setUsageActive(false));
 const tabs = computed(() => [
   { key: "installed", label: t("settings.plugins.installed") },
   { key: "market", label: t("settings.plugins.market") },
@@ -245,6 +257,7 @@ const refreshMarket = async (): Promise<void> => {
             v-for="info in sourcePlugins"
             :key="info.manifest.id"
             :info="info"
+            :usage="pluginsStore.usage?.entries[info.manifest.id]"
             :checking="checkingId === info.manifest.id"
             @toggle="handleToggleEnabled"
             @uninstall="openUninstallConfirm"

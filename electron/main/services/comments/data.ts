@@ -152,6 +152,7 @@ export const normalizeNeteaseCommentPage = (
     total: body.total ?? body.data?.totalCount ?? list.length,
     page,
     limit,
+    ...(body.data?.hasMore === true ? { hasMore: true } : {}),
   };
 };
 
@@ -199,6 +200,7 @@ export const normalizeQQMusicCommentPage = (
     page,
     limit,
     ...(body.hasMore && body.nextCursor ? { nextCursor: body.nextCursor } : {}),
+    ...(body.hasMore === true ? { hasMore: true } : {}),
   };
 };
 
@@ -251,6 +253,48 @@ export const normalizeKugouCommentPage = (
   };
 };
 
+/** 判断是否为合法评论项（酷我/咪咕模块已归一化，仅做薄校验） */
+const isCommentItem = (item: unknown): item is MusicCommentItem => {
+  if (typeof item !== "object" || item === null) return false;
+  const raw = item as Partial<MusicCommentItem>;
+  return (
+    typeof raw.id === "string" && raw.id !== "" && typeof raw.text === "string" && raw.text !== ""
+  );
+};
+
+/**
+ * 校验酷我/咪咕内置评论分页（后端模块已归一化为 MusicCommentPage）
+ * @param body - callKuwo/callMigu("comment") 的返回值
+ * @param page - 请求页码
+ * @param limit - 请求条数
+ * @returns 归一化分页；total 未知时不以 list.length 冒充完整总量
+ */
+export const normalizeBuiltinCommentPage = (
+  body: unknown,
+  page: number,
+  limit: number,
+): MusicCommentPage => {
+  const raw = (typeof body === "object" && body !== null ? body : {}) as Partial<MusicCommentPage>;
+  const list = Array.isArray(raw.list) ? raw.list.filter((item) => isCommentItem(item)) : [];
+  const hasMore = typeof raw.hasMore === "boolean" ? raw.hasMore : undefined;
+  const total =
+    typeof raw.total === "number" && raw.total > 0
+      ? raw.total
+      : hasMore
+        ? page * limit
+        : (page - 1) * limit + list.length;
+  return {
+    list,
+    total,
+    page: typeof raw.page === "number" && raw.page > 0 ? raw.page : page,
+    // 后端可能收紧 limit（如 MG hot 固定 15 窗口），有效返回值优先于请求值
+    limit: typeof raw.limit === "number" && raw.limit > 0 ? raw.limit : limit,
+    ...(raw.nextCursor ? { nextCursor: raw.nextCursor } : {}),
+    ...(hasMore !== undefined ? { hasMore } : {}),
+    ...(raw.reason === "no_match" ? { reason: "no_match" } : {}),
+  };
+};
+
 /** 构建可用评论源 */
 export const buildCommentSources = (
   plugins: Array<
@@ -279,6 +323,18 @@ export const buildCommentSources = (
       kind: "builtin",
       platform: "kugou",
       tabs: ["hot"],
+    },
+    {
+      id: "builtin:kuwo",
+      name: PLATFORM_SHORT_NAME.kuwo,
+      kind: "builtin",
+      platform: "kuwo",
+    },
+    {
+      id: "builtin:migu",
+      name: PLATFORM_SHORT_NAME.migu,
+      kind: "builtin",
+      platform: "migu",
     },
   ];
 

@@ -1,4 +1,4 @@
-import type { PluginInfo, MarketPlugin } from "@shared/types/plugin";
+import type { PluginInfo, MarketPlugin, PluginUsageSnapshot } from "@shared/types/plugin";
 
 /** 插件管理 Pinia store */
 export const usePluginsStore = defineStore("plugins", () => {
@@ -7,10 +7,93 @@ export const usePluginsStore = defineStore("plugins", () => {
   const marketPlugins = shallowRef<MarketPlugin[]>([]);
   const marketLoaded = ref(false);
   let unsubscribe: (() => void) | null = null;
+  const usage = shallowRef<PluginUsageSnapshot | null>(null);
+  let usageActive = false;
+  let usageRequest = 0;
+  let usageUnsubscribe: (() => void) | null = null;
+  let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** 清除本地午夜刷新计时器 */
+  const clearMidnight = (): void => {
+    if (midnightTimer) clearTimeout(midnightTimer);
+    midnightTimer = null;
+  };
+
+  /** 判断统计页面当前是否允许刷新
+   * @returns 页面和窗口是否均可见
+   */
+  const usageVisible = (): boolean => usageActive && document.visibilityState !== "hidden";
+
+  /** 批量更新音源计数，过期请求和跨日响应不会覆盖新快照 */
+  const refreshUsage = async (): Promise<void> => {
+    if (!usageVisible()) return;
+    const now = new Date();
+    const currentDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    if (usage.value && usage.value.day !== currentDay) usage.value = null;
+    const request = ++usageRequest;
+    const ids = sourcePlugins.value.map((info) => info.manifest.id);
+    try {
+      const snapshot = await window.api.plugins.usageSnapshot(ids);
+      if (request !== usageRequest || !usageVisible()) return;
+      if (ids.join("\0") !== sourcePlugins.value.map((info) => info.manifest.id).join("\0")) return;
+      const date = new Date();
+      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      if (snapshot?.day === day) usage.value = snapshot;
+    } catch {
+      // 统计 IPC 不影响插件管理或播放
+    }
+  };
+
+  /** 在可见页面安排下一次本地午夜刷新 */
+  const scheduleMidnight = (): void => {
+    clearMidnight();
+    if (!usageActive || document.visibilityState === "hidden") return;
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    midnightTimer = setTimeout(() => {
+      void refreshUsage();
+      scheduleMidnight();
+    }, next.getTime() - now.getTime());
+  };
+
+  /** 页面可见性变化时停止计时或重新获取统计 */
+  const onUsageVisibility = (): void => {
+    ++usageRequest;
+    if (document.visibilityState !== "hidden") void refreshUsage();
+    scheduleMidnight();
+  };
+
+  /** 按插件页面实际显示状态开启订阅，隐藏后停止全部刷新
+   * @param active - 音源列表是否可见
+   */
+  const setUsageActive = (active: boolean): void => {
+    if (usageActive === active) return;
+    usageActive = active;
+    ++usageRequest;
+    if (active) {
+      usageUnsubscribe = window.api.plugins.onUsageChanged(() => void refreshUsage());
+      document.addEventListener("visibilitychange", onUsageVisibility);
+      void refreshUsage();
+      scheduleMidnight();
+    } else {
+      usageUnsubscribe?.();
+      usageUnsubscribe = null;
+      document.removeEventListener("visibilitychange", onUsageVisibility);
+      clearMidnight();
+    }
+  };
 
   /** 仅 manifest.type 不为 "control" 的插件（音源类，含 type 缺省） */
   const sourcePlugins = computed(() =>
     list.value.filter((info) => info.manifest.type !== "control"),
+  );
+
+  watch(
+    () => sourcePlugins.value.map((info) => info.manifest.id).join("\0"),
+    () => {
+      ++usageRequest;
+      void refreshUsage();
+    },
   );
 
   /** manifest.type === "control" 的插件（控制类） */
@@ -154,12 +237,19 @@ export const usePluginsStore = defineStore("plugins", () => {
     return res;
   };
 
+  /** 释放插件列表和统计订阅及午夜计时器 */
   const dispose = (): void => {
+    setUsageActive(false);
     unsubscribe?.();
     unsubscribe = null;
   };
 
+  onScopeDispose(dispose);
+
   return {
+    usage,
+    refreshUsage,
+    setUsageActive,
     list,
     loaded,
     sourcePlugins,

@@ -20,6 +20,12 @@ export const KW_LYRIC_URL = "http://m.kuwo.cn/newh5/singles/songinfoandlrc";
 /** 账号信息接口（登录态查询）；wapi 与主站同为官方 API 网关 */
 export const KW_USER_INFO_URL = "https://www.kuwo.cn/api/www/user/info";
 
+/** 评论接口（App 网关，匿名可用；需要 Dalvik UA 伪装） */
+export const KW_COMMENT_URL = "https://ncomment.kuwo.cn/com.s";
+
+/** 评论接口伪装 UA（com.s 网关按客户端 UA 放行，桌面 UA 会被拒） */
+export const KW_COMMENT_UA = "Dalvik/2.1.0 (Linux; U; Android 9;)";
+
 /** 歌曲封面 CDN 模板（web_albumpic_short 相对路径） */
 export const KW_COVER_BASE = "https://img1.kuwo.cn/star/albumcover";
 

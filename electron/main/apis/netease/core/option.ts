@@ -49,4 +49,5 @@ export const createOption = (
   e_r: query.e_r,
   domain: query.domain || "",
   checkToken: query.checkToken || checkToken,
+  isCurrent: typeof query.isCurrent === "function" ? (query.isCurrent as () => boolean) : undefined,
 });

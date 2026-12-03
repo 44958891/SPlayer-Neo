@@ -5,6 +5,8 @@
 import type { Track } from "@shared/types/player";
 import type { ResolvedTrackSource } from "@/services/audioSource";
 import { resolveTrackSource } from "@/services/audioSource";
+import { createPlaybackSourceInfo } from "@shared/utils/playbackSource";
+import { validateQualityProvenance } from "@shared/utils/qualityProvenance";
 import { getNextTrackCandidate } from "@/core/player/candidate";
 import { peekShuffleNext } from "@/core/player/shuffle";
 import { invalidatePreloadedLyric, preloadLyricForTrack } from "@/services/lyric/preload";
@@ -283,11 +285,28 @@ export const scheduleNextTrackPreload = (): void => {
         const cachedPath = await source.cacheRequest(id, abort.signal);
         if (token !== currentToken) return;
         if (cachedPath) {
+          // fetch 可能命中旧文件，必须按同一缓存键回读并核对实际返回路径
+          const file = source.cacheKey
+            ? await window.api.cache.song.lookupInfo(source.cacheKey).catch(() => null)
+            : null;
+          if (token !== currentToken) return;
+          const provenance =
+            file?.path === cachedPath
+              ? validateQualityProvenance(file.qualityProvenance)
+              : undefined;
+          const pluginId = provenance?.provider === "plugin" ? provenance.pluginId : undefined;
+          const manifest = pluginId
+            ? usePluginsStore().list.find((plugin) => plugin.manifest.id === pluginId)?.manifest
+            : undefined;
           source = {
             ...source,
             source: cachedPath,
             fromCache: true,
             provider: "cache",
+            pluginId,
+            level: provenance?.evidence === "request" ? undefined : provenance?.level,
+            qualityProvenance: provenance,
+            playbackSource: createPlaybackSourceInfo("cache", provenance, pluginId, manifest),
             cacheRequest: undefined,
           };
         }

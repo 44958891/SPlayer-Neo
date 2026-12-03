@@ -574,8 +574,31 @@ export interface MarketPlugin {
   updateUrl: string;
 }
 
+/** 已投递取链请求的聚合计数，不表示最终播放采用 */
+export interface PluginUsageCounts {
+  calls: number;
+  success: number;
+  failure: number;
+}
+
+/** 单个插件今日与永久累计统计 */
+export interface PluginUsageEntry {
+  today: PluginUsageCounts;
+  total: PluginUsageCounts;
+}
+
+/** 按本地日期生成的批量统计快照 */
+export interface PluginUsageSnapshot {
+  day: string;
+  entries: Record<string, PluginUsageEntry>;
+}
+
 /** 渲染端插件 API */
 export interface PluginsApi {
+  /** 批量获取插件取链统计，读取失败返回 null */
+  usageSnapshot: (pluginIds: string[]) => Promise<PluginUsageSnapshot | null>;
+  /** 订阅合并后的统计失效通知 */
+  onUsageChanged: (cb: () => void) => () => void;
   /** 列出所有已安装插件 */
   list: (waitForPluginId?: string) => Promise<PluginInfo[]>;
   /** 从指定路径导入插件（进阶：一般由 pickAndInstall 触发） */
