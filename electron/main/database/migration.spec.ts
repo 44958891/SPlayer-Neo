@@ -58,6 +58,7 @@ vi.mock("better-sqlite3", () => ({
   },
 }));
 import { migrate } from "./migration";
+import { MV_FAVORITES_INDEX_SQL, SCHEMA_SQL } from "./schema";
 
 /** v6 形态的 download_tasks（无 quality_selection 列） */
 const V6_TABLE = `
@@ -94,13 +95,13 @@ describe("数据库迁移 v6 → v9", () => {
       (c) => c.name,
     );
     expect(cols).toContain("quality_selection");
-    expect(db.pragma("user_version", { simple: true })).toBe(10);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
   });
 
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(10);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
   });
 
   it("v8 迁移补齐升级参数三列且旧数据保留", () => {
@@ -164,7 +165,7 @@ describe("数据库迁移 v7 → v9", () => {
     expect(cols).toEqual(
       expect.arrayContaining(["target_dir", "replace_source_path", "min_level"]),
     );
-    expect(db.pragma("user_version", { simple: true })).toBe(10);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
     const row = db
       .prepare("SELECT quality_selection, target_dir FROM download_tasks WHERE task_id = 't7'")
       .get() as { quality_selection: string; target_dir: string | null };
@@ -211,7 +212,7 @@ describe("数据库迁移 v8 → v9", () => {
 
   it("新建 playlist_favorites 表和索引并直升 v9，旧表旧数据原样保留", () => {
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(10);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
     const tableRow = db
       .prepare(
         "SELECT type FROM sqlite_master WHERE type = 'table' AND name = 'playlist_favorites'",
@@ -244,6 +245,273 @@ describe("数据库迁移 v8 → v9", () => {
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(10);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
+  });
+});
+
+describe("数据库迁移 v10 → v12", () => {
+  /** v10 形态的最小表集：迁移收尾还会补 lyric_match_cache.extra，表必须存在 */
+  const V10_TABLE = `
+    CREATE TABLE lyric_match_cache (
+      fingerprint TEXT NOT NULL, platform TEXT NOT NULL, extra TEXT,
+      matched_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, platform)
+    );
+  `;
+
+  let db: Database.Database;
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.exec(V10_TABLE);
+    db.pragma("user_version = 10");
+  });
+
+  afterEach(() => db.close());
+
+  it("新建 mv_favorites 表并直升 v12，最终落 (source, vid) 复合主键形态", () => {
+    migrate(db);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
+    const tableRow = db
+      .prepare("SELECT type FROM sqlite_master WHERE type = 'table' AND name = 'mv_favorites'")
+      .get() as { type: string } | undefined;
+    const indexRow = db
+      .prepare(
+        "SELECT type FROM sqlite_master WHERE type = 'index' AND name = 'idx_mv_favorites_created'",
+      )
+      .get() as { type: string } | undefined;
+    expect(tableRow?.type).toBe("table");
+    expect(indexRow?.type).toBe("index");
+    const cols = (db.prepare("PRAGMA table_info(mv_favorites)").all() as { name: string }[]).map(
+      (c) => c.name,
+    );
+    expect(cols).toContain("source");
+    // 复合主键形态写入：同 vid 不同平台可并存，收藏时间可查
+    db.exec(
+      "INSERT INTO mv_favorites (source, vid, title, artists, cover, description, duration_ms, publish_time, play_count, created_at) VALUES ('qqmusic', 'v1', 'MV', '[]', NULL, NULL, NULL, NULL, NULL, 1), ('netease', 'v1', 'MV2', '[]', NULL, NULL, NULL, NULL, NULL, 2)",
+    );
+    const rows = db
+      .prepare("SELECT source, vid, created_at FROM mv_favorites WHERE vid = 'v1' ORDER BY source")
+      .all() as { source: string; vid: string; created_at: number }[];
+    expect(rows).toEqual([
+      { source: "netease", vid: "v1", created_at: 2 },
+      { source: "qqmusic", vid: "v1", created_at: 1 },
+    ]);
+  });
+
+  it("迁移可重复执行（幂等）", () => {
+    migrate(db);
+    expect(() => migrate(db)).not.toThrow();
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
+  });
+});
+
+describe("数据库迁移 v11 → v12", () => {
+  /** v11 形态的最小表集：mv_favorites 仍是 vid 单列主键，迁移收尾依赖 lyric_match_cache 存在 */
+  const V11_TABLE = `
+    CREATE TABLE lyric_match_cache (
+      fingerprint TEXT NOT NULL, platform TEXT NOT NULL, extra TEXT,
+      matched_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, platform)
+    );
+    CREATE TABLE mv_favorites (
+      vid TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      artists TEXT NOT NULL DEFAULT '[]',
+      cover TEXT,
+      description TEXT,
+      duration_ms INTEGER,
+      publish_time INTEGER,
+      play_count INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX idx_mv_favorites_created ON mv_favorites(created_at DESC, vid);
+  `;
+
+  let db: Database.Database;
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.exec(V11_TABLE);
+    db.pragma("user_version = 11");
+  });
+
+  afterEach(() => db.close());
+
+  it("旧 v11 收藏全量迁回 (source, vid) 复合主键，metadata 与 created_at 原样保留", () => {
+    db.exec(
+      `INSERT INTO mv_favorites (vid, title, artists, cover, description, duration_ms, publish_time, play_count, created_at) VALUES
+        ('v1', '第一个 MV', '[{"name":"歌手A"}]', 'https://a.com/c.jpg', '简介', 210000, 1700000000000, 12345, 1111),
+        ('v2', '第二个 MV', '[]', NULL, NULL, NULL, NULL, NULL, 2222)`,
+    );
+    migrate(db);
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
+    const rows = db
+      .prepare(
+        "SELECT source, vid, title, artists, cover, description, duration_ms, publish_time, play_count, created_at FROM mv_favorites ORDER BY vid",
+      )
+      .all() as Array<Record<string, unknown>>;
+    expect(rows).toEqual([
+      {
+        source: "qqmusic",
+        vid: "v1",
+        title: "第一个 MV",
+        artists: '[{"name":"歌手A"}]',
+        cover: "https://a.com/c.jpg",
+        description: "简介",
+        duration_ms: 210000,
+        publish_time: 1700000000000,
+        play_count: 12345,
+        created_at: 1111,
+      },
+      {
+        source: "qqmusic",
+        vid: "v2",
+        title: "第二个 MV",
+        artists: "[]",
+        cover: null,
+        description: null,
+        duration_ms: null,
+        publish_time: null,
+        play_count: null,
+        created_at: 2222,
+      },
+    ]);
+  });
+
+  it("迁移后同 ID 不同平台并存，独立删除与重复收藏仅影响对应平台", () => {
+    db.exec(
+      "INSERT INTO mv_favorites (vid, title, artists, created_at) VALUES ('v1', '旧 QQ 收藏', '[]', 1000)",
+    );
+    migrate(db);
+    // 同 vid 追加其他平台不再冲突
+    db.exec(
+      "INSERT INTO mv_favorites (source, vid, title, artists, created_at) VALUES ('netease', 'v1', '网易云同 ID', '[]', 2000)",
+    );
+    expect((db.prepare("SELECT COUNT(*) AS n FROM mv_favorites").get() as { n: number }).n).toBe(2);
+    // 重复收藏只刷新 qqmusic 行的元数据，created_at 保持首次
+    db.exec(
+      "INSERT INTO mv_favorites (source, vid, title, artists, created_at) VALUES ('qqmusic', 'v1', '改名后', '[]', 9999) ON CONFLICT(source, vid) DO UPDATE SET title = excluded.title",
+    );
+    const qq = db
+      .prepare("SELECT title, created_at FROM mv_favorites WHERE source = 'qqmusic' AND vid = 'v1'")
+      .get() as { title: string; created_at: number };
+    expect(qq).toEqual({ title: "改名后", created_at: 1000 });
+    // 独立删除只移除 netease 行
+    db.exec("DELETE FROM mv_favorites WHERE source = 'netease' AND vid = 'v1'");
+    const rest = db.prepare("SELECT source, vid FROM mv_favorites").all();
+    expect(rest).toEqual([{ source: "qqmusic", vid: "v1" }]);
+  });
+
+  it("迁移后旧索引被复合键索引替换且指向新表", () => {
+    migrate(db);
+    const indexSql = (
+      db
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_mv_favorites_created'",
+        )
+        .get() as { sql: string } | undefined
+    )?.sql;
+    expect(indexSql).toContain("source");
+    expect(indexSql).not.toContain("mv_favorites_v11");
+    // 旧形态临时表已清理
+    const leftover = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mv_favorites_v11'")
+      .get();
+    expect(leftover).toBeUndefined();
+  });
+
+  it("迁移可重复执行（幂等）", () => {
+    db.exec(
+      "INSERT INTO mv_favorites (vid, title, artists, created_at) VALUES ('v1', 'MV', '[]', 1)",
+    );
+    migrate(db);
+    expect(() => migrate(db)).not.toThrow();
+    expect(db.pragma("user_version", { simple: true })).toBe(12);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM mv_favorites").get() as { n: number }).n).toBe(1);
+  });
+});
+
+describe("初始化 sequence（index.ts 建表块 + migrate + 兜底索引）", () => {
+  /**
+   * 复刻 index.ts 的真实初始化顺序：SCHEMA_SQL（migrate 前）→ migrate → 兜底复合索引
+   * @param database - 目标连接
+   */
+  const runInitSequence = (database: Database.Database): void => {
+    database.exec(SCHEMA_SQL);
+    migrate(database);
+    database.exec(MV_FAVORITES_INDEX_SQL);
+  };
+
+  /** 读取 idx_mv_favorites_created 的定义文本 */
+  const mvIndexSql = (database: Database.Database): string | undefined =>
+    (
+      database
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_mv_favorites_created'",
+        )
+        .get() as { sql: string } | undefined
+    )?.sql;
+
+  it("旧 v11 缺索引：建表块不因 source 缺列先炸，迁移与兜底索引正常落位", () => {
+    const d = new Database(":memory:");
+    try {
+      d.exec(`
+        CREATE TABLE lyric_match_cache (
+          fingerprint TEXT NOT NULL, platform TEXT NOT NULL, extra TEXT,
+          matched_at INTEGER NOT NULL, PRIMARY KEY (fingerprint, platform)
+        );
+        CREATE TABLE mv_favorites (
+          vid TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          artists TEXT NOT NULL DEFAULT '[]',
+          cover TEXT,
+          description TEXT,
+          duration_ms INTEGER,
+          publish_time INTEGER,
+          play_count INTEGER,
+          created_at INTEGER NOT NULL
+        );
+      `);
+      d.pragma("user_version = 11");
+      d.exec(
+        "INSERT INTO mv_favorites (vid, title, artists, created_at) VALUES ('v1', '旧 QQ 收藏', '[]', 1234)",
+      );
+      // 回归点：修复前 SCHEMA_SQL 里的复合索引在 migrate 前执行会因无 source 列抛错
+      expect(() => runInitSequence(d)).not.toThrow();
+      expect(d.pragma("user_version", { simple: true })).toBe(12);
+      const row = d
+        .prepare("SELECT source, vid, title, created_at FROM mv_favorites WHERE vid = 'v1'")
+        .get() as { source: string; vid: string; title: string; created_at: number };
+      expect(row).toEqual({ source: "qqmusic", vid: "v1", title: "旧 QQ 收藏", created_at: 1234 });
+      const indexSql = mvIndexSql(d);
+      expect(indexSql).toContain("source");
+      expect(indexSql).not.toContain("idx_mv_favorites_v11");
+    } finally {
+      d.close();
+    }
+  });
+
+  it("fresh 空库：复合形态直落 v12，复合索引兜底补建且无旧形态索引残留", () => {
+    const d = new Database(":memory:");
+    try {
+      runInitSequence(d);
+      expect(d.pragma("user_version", { simple: true })).toBe(12);
+      const cols = (d.prepare("PRAGMA table_info(mv_favorites)").all() as { name: string }[]).map(
+        (c) => c.name,
+      );
+      expect(cols).toEqual(
+        expect.arrayContaining(["source", "vid", "title", "artists", "created_at"]),
+      );
+      const indexSql = mvIndexSql(d);
+      expect(indexSql).toContain("source");
+      // 复合索引仅一条（排除主键自带 autoindex），无旧形态 (created_at DESC, vid) 定义残留
+      const allMvIndexes = d
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'mv_favorites' AND name NOT LIKE 'sqlite_%'",
+        )
+        .all() as { name: string }[];
+      expect(allMvIndexes.map((i) => i.name)).toEqual(["idx_mv_favorites_created"]);
+    } finally {
+      d.close();
+    }
   });
 });

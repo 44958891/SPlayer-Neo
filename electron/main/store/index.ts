@@ -3,11 +3,28 @@ import path from "node:path";
 import { app } from "electron";
 import { writeFileSync as atomicWriteSync } from "atomically";
 import { defaultSystemConfig } from "@shared/defaults/settings";
-import type { SystemConfig } from "@shared/types/settings";
+import { normalizeUpdateChannel, type SystemConfig } from "@shared/types/settings";
 import type { ConfigPath, PathValue } from "./types";
 import { deepMerge, getByPath, setByPath } from "./utils";
 import { migrations } from "./migrations";
 import { configDir } from "@main/utils/paths";
+
+/** 按当前安装版本选择首次启动和重置时的更新通道 */
+const defaults: SystemConfig = {
+  ...defaultSystemConfig,
+  update: {
+    ...defaultSystemConfig.update,
+    channel: normalizeUpdateChannel(undefined, app.getVersion()),
+  },
+};
+
+/**
+ * 迁移失效的更新通道，避免旧配置再次请求已移除的通道
+ * @param config - 已合并默认值的配置
+ */
+const normalizeUpdateSettings = (config: SystemConfig): void => {
+  config.update.channel = normalizeUpdateChannel(config.update.channel, app.getVersion());
+};
 
 /** 配置文件路径 */
 const configPath = path.join(configDir, "settings.json");
@@ -63,7 +80,7 @@ const flush = (config: SystemConfig): void => {
  */
 const init = (): SystemConfig => {
   const raw = readFile();
-  const data = deepMerge(defaultSystemConfig, raw);
+  const data = deepMerge(structuredClone(defaults), raw);
 
   let currentVersion: number = (raw[META_KEY] as number) ?? 0;
   const pending = migrations
@@ -76,6 +93,8 @@ const init = (): SystemConfig => {
   if (pending.length > 0) {
     (data as unknown as Record<string, unknown>)[META_KEY] = currentVersion;
   }
+
+  normalizeUpdateSettings(data);
 
   // 初始化立即落盘
   flushImmediate(data);
@@ -110,25 +129,29 @@ export const store = {
 
   /**
    * 设置配置值
-   * @param keyPath 配置键路径
-   * @param value 配置值
-   * @returns 配置对象
+   * @param keyPath - 配置键路径
+   * @param value - 配置值
    */
   set(keyPath: ConfigPath | (string & {}), value: unknown): void {
     setByPath(data, keyPath, value);
+    if (keyPath === "update.channel" || keyPath === "update") normalizeUpdateSettings(data);
     flush(data);
   },
 
-  /** 清空配置 */
+  /** 清空配置并恢复当前安装版本的默认通道 */
   clear(): void {
-    data = structuredClone(defaultSystemConfig);
+    data = structuredClone(defaults);
     flush(data);
   },
 
-  /** 用导入的配置替换当前配置 */
+  /**
+   * 用导入配置替换当前配置并迁移旧更新通道
+   * @param input - 导入的配置数据
+   */
   replaceAll(input: unknown): void {
     const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-    data = deepMerge(defaultSystemConfig, raw);
+    data = deepMerge(structuredClone(defaults), raw);
+    normalizeUpdateSettings(data);
     flushImmediate(data);
   },
 

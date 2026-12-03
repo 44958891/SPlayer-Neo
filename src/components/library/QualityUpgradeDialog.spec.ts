@@ -1,9 +1,13 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { config, flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DownloadRequest } from "@shared/types/download";
 import type { Track } from "@shared/types/player";
+import { vTooltip } from "@/directives/tooltip";
 import i18n from "@/i18n";
 import QualityUpgradeDialog from "./QualityUpgradeDialog.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 const mocks = vi.hoisted(() => ({
   searchSongs: vi.fn(),

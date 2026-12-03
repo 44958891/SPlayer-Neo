@@ -16,6 +16,7 @@ import song_list from "./song_list";
 import user_detail from "./user_detail";
 import song_url from "./song_url";
 import comment from "./comment";
+import { mv_comments, mv_info, mv_search, mv_url } from "./mv";
 import { login_qr_key, login_qr_check } from "./login_qr";
 
 export const modules: Record<string, QMModule> = {
@@ -31,6 +32,10 @@ export const modules: Record<string, QMModule> = {
   user_detail,
   song_url,
   comment,
+  mv_info,
+  mv_url,
+  mv_search,
+  mv_comments,
   login_qr_key,
   login_qr_check,
 };

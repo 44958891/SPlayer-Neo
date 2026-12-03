@@ -36,6 +36,16 @@ import type {
 import type { Platform } from "@shared/types/platform";
 import type { CjkTransformMode } from "@shared/types/opencc";
 import type { DownloadTrackIdentity } from "@shared/types/download";
+import type {
+  MvCommentPage,
+  MvCommentQuery,
+  MvDownloadRequest,
+  MvDownloadTask,
+  MvFavorite,
+  MvInfo,
+  MvPlayback,
+  MvReference,
+} from "@shared/types/mv";
 import type { QualityProvenance, ResolvedAudioFile } from "@shared/types/quality";
 
 /** 订阅主进程推送的事件 */
@@ -120,6 +130,49 @@ const api = {
     pause: () => ipcRenderer.invoke("player:pause"),
     // 停止播放
     stop: () => ipcRenderer.invoke("player:stop"),
+    /**
+     * 进入 MV 互斥会话：快照原曲并释放音频（共享静音保流 / 独占 stop）
+     * @param mv - MV 身份
+     * @param track - 快照权威曲目元数据，可为 null
+     * @returns 会话代次与是否共享模式
+     */
+    mvEnter: (
+      mv: { vid: string; title: string; artists: string[]; source?: Platform },
+      track: Track | null,
+      ownerId: number,
+    ): Promise<{
+      success: boolean;
+      data?: {
+        generation: number;
+        shared: boolean;
+        volume: number;
+        snapshot: {
+          positionMs: number;
+          playing: boolean;
+          volume: number;
+          track: Track | null;
+        };
+      };
+    }> => ipcRenderer.invoke("player:mvEnter", { mv, track, ownerId }),
+    /**
+     * 离开 MV 互斥会话并按需恢复原曲音量/续播
+     * @param generation - 进入时下发的会话代次
+     * @param resume - 是否按快照恢复播放（用户音频操作已失效时传 false）
+     */
+    mvLeave: (
+      generation: number,
+      ownerId: number,
+      resume: boolean,
+    ): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke("player:mvLeave", { generation, ownerId, resume }),
+    /**
+     * 同步 MV 视频播放状态与进度到 SMTC/托盘
+     * @param playing - 视频是否播放中
+     * @param positionMs - 视频进度（毫秒）
+     * @param durationMs - 视频总时长（毫秒）
+     */
+    mvUpdateState: (playing: boolean, positionMs: number, durationMs: number): void =>
+      ipcRenderer.send("player:mvUpdateState", { playing, positionMs, durationMs }),
     // 跳转到指定位置（毫秒）
     seek: (position: number) => ipcRenderer.invoke("player:seek", position),
     // 设置音量（0.0 ~ 1.0）
@@ -581,6 +634,42 @@ const api = {
     onResolve: (callback: (payload: unknown) => void) => {
       ipcRenderer.removeAllListeners("download:resolve");
       return subscribe("download:resolve", callback);
+    },
+  },
+  mv: {
+    // 全部 MV 收藏，按收藏时间倒序
+    listFavorites: (): Promise<MvFavorite[]> => ipcRenderer.invoke("mv:listFavorites"),
+    // 收藏 MV，重复收藏刷新元数据并保留首次收藏时间
+    addFavorite: (info: MvInfo): Promise<MvFavorite> => ipcRenderer.invoke("mv:addFavorite", info),
+    // 取消收藏，按 source + vid 复合键删除
+    removeFavorite: (ref: MvReference): Promise<void> =>
+      ipcRenderer.invoke("mv:removeFavorite", ref),
+    // 跨平台 MV 搜索，返回候选列表
+    search: (source: Platform, keywords: string): Promise<MvInfo[]> =>
+      ipcRenderer.invoke("mv:search", source, keywords),
+    // 获取 MV 详情（主进程按平台重新解析，错误已脱敏）
+    getInfo: (ref: MvReference): Promise<MvInfo> => ipcRenderer.invoke("mv:info", ref),
+    // 获取短期有效的播放地址（不缓存、不落收藏）
+    getPlayback: (ref: MvReference): Promise<MvPlayback> => ipcRenderer.invoke("mv:playback", ref),
+    // 获取 MV 专属评论（平台无能力时主进程显式报错）
+    getComments: (query: MvCommentQuery): Promise<MvCommentPage> =>
+      ipcRenderer.invoke("mv:comments", query),
+    // 当前内存中的下载任务快照（新 → 旧）
+    listDownloads: (): Promise<MvDownloadTask[]> => ipcRenderer.invoke("mv:listDownloads"),
+    // 入队 MV 下载，主进程自行解析取流地址，渲染层不能指定 URL
+    startDownload: (request: MvDownloadRequest): Promise<MvDownloadTask> =>
+      ipcRenderer.invoke("mv:startDownload", request),
+    // 取消任务（进行中中断，排队中出队）
+    cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke("mv:cancelDownload", id),
+    // 在文件管理器中显示已完成任务的文件，仅接受任务 ID
+    openDownloadFolder: (id: string): Promise<void> =>
+      ipcRenderer.invoke("mv:openDownloadFolder", id),
+    // 弹出目录选择器，取消返回 null
+    pickDownloadDir: (): Promise<string | null> => ipcRenderer.invoke("mv:pickDownloadDir"),
+    // 订阅任务列表变化（状态变化即时推送，进度节流约 1 秒）
+    onDownloadChanged: (callback: (tasks: MvDownloadTask[]) => void) => {
+      ipcRenderer.removeAllListeners("mv:changed");
+      return subscribe<MvDownloadTask[]>("mv:changed", callback);
     },
   },
   nowPlaying: {

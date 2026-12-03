@@ -215,8 +215,9 @@ defineExpose({ playAll });
                 </span>
                 <IconLucideTriangleAlert
                   v-if="item.tagWarning"
+                  v-tooltip="t('download.tagWarning')"
                   class="size-3.5 shrink-0 self-center text-amber-500"
-                  :title="t('download.tagWarning')"
+                  :aria-label="t('download.tagWarning')"
                 />
               </div>
               <div
@@ -235,8 +236,8 @@ defineExpose({ playAll });
               <!-- 失败原因：放在标题下方的宽区，避免挤在窄状态列里折成多行 -->
               <div
                 v-if="failReason(item)"
+                v-tooltip="failReason(item)"
                 class="mt-1 flex items-center gap-1 text-xs text-red-500/85 dark:text-red-400/85"
-                :title="failReason(item)"
               >
                 <IconLucideCircleAlert class="size-3.5 shrink-0" />
                 <span class="truncate">{{ failReason(item) }}</span>
@@ -275,29 +276,32 @@ defineExpose({ playAll });
           <div class="w-20 shrink-0 flex items-center justify-center gap-1" @click.stop>
             <SButton
               v-if="item.status === 'queued' || item.status === 'downloading'"
+              v-tooltip="t('download.cancel')"
               variant="ghost"
               circle
               size="small"
-              :title="t('download.cancel')"
+              :aria-label="t('download.cancel')"
               @click="downloadStore.cancel(item.taskId)"
             >
               <template #icon><IconLucideX /></template>
             </SButton>
             <template v-else-if="isError(item.status)">
               <SButton
+                v-tooltip="t('download.retry')"
                 variant="ghost"
                 circle
                 size="small"
-                :title="t('download.retry')"
+                :aria-label="t('download.retry')"
                 @click="retry(item)"
               >
                 <template #icon><IconLucideRotateCcw /></template>
               </SButton>
               <SButton
+                v-tooltip="t('download.remove')"
                 variant="ghost"
                 circle
                 size="small"
-                :title="t('download.remove')"
+                :aria-label="t('download.remove')"
                 @click="downloadStore.remove(item.taskId)"
               >
                 <template #icon><IconLucideTrash2 /></template>
@@ -305,19 +309,21 @@ defineExpose({ playAll });
             </template>
             <template v-else-if="isDone(item)">
               <SButton
+                v-tooltip="t('download.openFolder')"
                 variant="ghost"
                 circle
                 size="small"
-                :title="t('download.openFolder')"
+                :aria-label="t('download.openFolder')"
                 @click="openFolder(item)"
               >
                 <template #icon><IconLucideFolderOpen /></template>
               </SButton>
               <SButton
+                v-tooltip="t('download.deleteFile')"
                 variant="ghost"
                 circle
                 size="small"
-                :title="t('download.deleteFile')"
+                :aria-label="t('download.deleteFile')"
                 @click="confirmDelete(item)"
               >
                 <template #icon><IconLucideTrash2 /></template>

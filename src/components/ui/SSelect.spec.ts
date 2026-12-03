@@ -1,5 +1,5 @@
-import { enableAutoUnmount, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { config, enableAutoUnmount, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, markRaw, nextTick } from "vue";
 import {
   SelectContent,
@@ -13,8 +13,12 @@ import {
   SelectValue,
   SelectViewport,
 } from "reka-ui";
+import { vTooltip } from "@/directives/tooltip";
 import type { SSelectOption } from "./SSelect.vue";
 import SSelect from "./SSelect.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 /** 桩件装饰图标，模拟 QualityIcon 的 aria-hidden svg 形态 */
 const FakeIcon = defineComponent({
@@ -94,7 +98,20 @@ describe("SSelect 装饰图标", () => {
     const items = Array.from(body.querySelectorAll('[role="option"]'));
     expect(items).toHaveLength(2);
     const [iconed, plain] = items;
-    expect(iconed.getAttribute("title")).toBe("臻品母带");
+    // 原 title 已迁移为 v-tooltip：hover 后共享浮层显示同一标签，且无原生 title
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    iconed.dispatchEvent(new Event("mouseenter"));
+    vi.advanceTimersByTime(300);
+    expect(document.getElementById("s-tooltip-layer")?.textContent).toBe("臻品母带");
+    expect(iconed.getAttribute("title")).toBeNull();
+    iconed.dispatchEvent(new Event("mouseleave"));
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.getElementById("s-tooltip-layer")?.remove();
     const icon = iconed.querySelector("svg.fake-quality-icon");
     expect(icon).not.toBeNull();
     expect(icon?.previousElementSibling).toBeNull();

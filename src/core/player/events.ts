@@ -10,6 +10,13 @@ import * as autoClose from "@/services/autoClose";
 import * as abLoop from "@/services/abLoop";
 import * as cacheScheduler from "@/services/cacheScheduler";
 import { setDeviceVolume } from "@/services/deviceVolume";
+import {
+  isActiveMvSession,
+  applyMvTransport,
+  applyMvSeek,
+  applyMvVolume,
+  noteUserAudioAction,
+} from "@/services/mvPlaybackSession";
 import * as playStats from "./stats";
 import {
   applySavedVolumeForActiveDevice,
@@ -96,7 +103,12 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
       playback.setPlaying(event.data.state === "playing");
       break;
     case "seek":
-      markSeek(event.data.position);
+      // MV 会话期间 SMTC 进度跳转作用于视频
+      if (isActiveMvSession()) {
+        applyMvSeek(event.data.position);
+      } else {
+        markSeek(event.data.position);
+      }
       break;
     case "transition":
       status.transitioning = event.data.active;
@@ -145,12 +157,21 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
       await recoverFromSourceFailure();
       break;
     case "play":
+      // MV 会话期间托盘/SMTC 播放指令作用于视频，不触碰音频
+      if (isActiveMvSession()) {
+        applyMvTransport(true);
+        break;
+      }
       await play();
       break;
     case "playTrack":
       await playNow(event.data.track);
       break;
     case "pause":
+      if (isActiveMvSession()) {
+        applyMvTransport(false);
+        break;
+      }
       await pause();
       break;
     case "next":
@@ -170,6 +191,19 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
       break;
     case "toggleLike":
       await useFavorite().toggle(useMediaStore().track);
+      break;
+    case "mvPlayState":
+      applyMvTransport(event.data.playing);
+      break;
+    case "mvSeek":
+      applyMvSeek(event.data.positionMs);
+      break;
+    case "mvVolume":
+      applyMvVolume(event.data.volume);
+      break;
+    case "mvExit":
+      // 外部音频操作已介入：失效快照并退出 MV，不恢复原曲
+      noteUserAudioAction();
       break;
     case "deviceChanged": {
       const prevActiveId = getActiveDeviceId();

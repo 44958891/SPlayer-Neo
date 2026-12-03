@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { config, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia } from "pinia";
 import persistedState from "pinia-plugin-persistedstate";
@@ -9,6 +9,10 @@ import * as player from "@/core/player";
 import { buildRegistry, dispatch } from "@/core/hotkey/registry";
 import Toolbar from "./Toolbar.vue";
 import SSlider from "@/components/ui/SSlider.vue";
+import { vTooltip } from "@/directives/tooltip";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 vi.mock("@/stores/settings", async () => {
   const { defineStore } = await import("pinia");

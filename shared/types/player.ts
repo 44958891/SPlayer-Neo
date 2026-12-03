@@ -1,4 +1,5 @@
 import type { LyricFormat } from "./lyrics";
+import type { MvReference } from "./mv";
 import type { Platform } from "./platform";
 import type { MusicSearchCandidate } from "./plugin";
 import type { QualityProvenance } from "./quality";
@@ -148,6 +149,10 @@ export interface Track {
   fee?: TrackFee;
   /** 云盘歌曲 */
   cloud?: boolean;
+  /** 已知的平台 MV 引用，缺失表示未知 */
+  mvRef?: MvReference;
+  /** 旧版 QQ MV 引用，保留队列与缓存兼容 */
+  mvVid?: string;
 }
 
 /** 播放队列项，将曲目元数据与本次播放上下文分离 */
@@ -268,7 +273,15 @@ export type PlayerEvent =
   | { type: "fftData"; data: FftData }
   | { type: "error"; error: string }
   | { type: "deviceChanged"; data: { defaultDevice: string | null } }
-  | { type: "outputFallback"; data: { reason: string } };
+  | { type: "outputFallback"; data: { reason: string } }
+  /** MV 会话期间 SMTC/托盘要求视频播放或暂停 */
+  | { type: "mvPlayState"; data: { playing: boolean } }
+  /** MV 会话期间 SMTC 进度跳转，毫秒 */
+  | { type: "mvSeek"; data: { positionMs: number } }
+  /** MV 会话期间 SMTC 音量调整，转发给视频（0~1） */
+  | { type: "mvVolume"; data: { volume: number } }
+  /** MV 会话期间发生真实音频操作，渲染层需失效会话并退出 MV */
+  | { type: "mvExit"; data: { reason: "user-audio" } };
 
 /** FFT 数据 */
 export interface FftData {
@@ -358,6 +371,39 @@ export interface PlayerApi {
   pause: () => Promise<IpcResponse>;
   /** 停止播放 */
   stop: () => Promise<IpcResponse>;
+  /**
+   * 进入 MV 互斥会话：快照原曲并释放音频（共享静音保流 / 独占 stop）
+   * @param mv - MV 身份
+   * @param track - 快照权威曲目元数据，可为 null
+   */
+  mvEnter: (
+    mv: { source?: Platform; vid: string; title: string; artists: string[] },
+    track: Track | null,
+    /** 渲染层进入请求属主 ID，主进程在请求接收时更新 active owner */
+    ownerId: number,
+  ) => Promise<
+    IpcResponse<{
+      generation: number;
+      shared: boolean;
+      volume: number;
+      /** 主进程建门时捕获的音频快照，渲染层恢复以此为准 */
+      snapshot: { positionMs: number; playing: boolean; volume: number; track: Track | null };
+    }>
+  >;
+  /**
+   * 离开 MV 互斥会话并按需恢复原曲音量/续播
+   * @param generation - 进入时下发的会话代次
+   * @param ownerId - 进入令牌的属主 ID；与主进程当前 active owner 不符时忽略
+   * @param resume - 是否按快照恢复播放（用户音频操作已失效时传 false）
+   */
+  mvLeave: (generation: number, ownerId: number, resume: boolean) => Promise<IpcResponse>;
+  /**
+   * 同步 MV 视频播放状态与进度到 SMTC/托盘
+   * @param playing - 视频是否播放中
+   * @param positionMs - 视频进度（毫秒）
+   * @param durationMs - 视频总时长（毫秒）
+   */
+  mvUpdateState: (playing: boolean, positionMs: number, durationMs: number) => void;
   /** 跳转到指定位置（毫秒） */
   seek: (positionMs: number) => Promise<IpcResponse>;
   /** 设置音量（0.0 ~ 1.0） */

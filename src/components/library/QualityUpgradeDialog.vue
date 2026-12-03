@@ -646,7 +646,7 @@ watch(
           />
           <div v-else class="w-4 shrink-0" />
           <div class="flex-1 min-w-0">
-            <div class="text-sm text-on-surface truncate" :title="item.local.path">
+            <div v-tooltip="item.local.path" class="text-sm text-on-surface truncate">
               {{ item.local.title }}
             </div>
             <div class="text-xs text-on-surface-variant/60 truncate">
@@ -664,8 +664,8 @@ watch(
             />
             <IconLucideArrowRight class="size-3 text-on-surface-variant/40 shrink-0" />
             <span
+              v-tooltip="targetLabel(item.matched!.source as Platform)"
               class="text-xs text-on-surface-variant shrink-0 whitespace-nowrap"
-              :title="targetLabel(item.matched!.source as Platform)"
             >
               {{
                 t("quality.selection.matchedTarget", {

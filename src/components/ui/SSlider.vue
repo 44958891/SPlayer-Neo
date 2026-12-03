@@ -261,11 +261,11 @@ const onPointerUp = (): void => {
     @mouseenter="isHovering = true"
     @mouseleave="isHovering = false"
   >
-    <!-- 触摸/拖拽区域：水平 -->
+    <!-- 触摸/拖拽区域：水平（touch-none 防止拖拽时触发页面滚动手势，与垂直分支一致） -->
     <div
       v-if="!vertical"
       ref="trackRef"
-      class="s-slider-hitbox relative flex items-center"
+      class="s-slider-hitbox relative flex items-center touch-none"
       :style="{ height: `${thumbSize}px` }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -413,9 +413,10 @@ const onPointerUp = (): void => {
     >
       <div
         ref="popoverContentRef"
-        class="s-slider-popover-content rounded-lg px-2 py-1 text-xs font-medium shadow-lg whitespace-nowrap border border-solid bg-surface-bright text-on-surface border-outline-variant/30"
+        class="s-slider-popover-content s-tooltip whitespace-nowrap"
         :style="{
           maxWidth: 'min(360px, calc(100vw - 16px))',
+          whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
         }"
@@ -439,7 +440,8 @@ const onPointerUp = (): void => {
       }"
     >
       <div
-        class="s-slider-popover-content rounded-lg px-2 py-1 text-xs font-medium shadow-lg whitespace-nowrap border border-solid bg-surface-bright text-on-surface border-outline-variant/30"
+        class="s-slider-popover-content s-tooltip whitespace-nowrap"
+        :style="{ whiteSpace: 'nowrap' }"
       >
         <slot name="popover" :value="displayValue" />
       </div>

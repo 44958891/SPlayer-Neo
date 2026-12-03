@@ -93,6 +93,16 @@ const router = createRouter({
           component: () => import("@/pages/Search.vue"),
         },
         {
+          path: "mv/qqmusic/:vid?",
+          name: "mv-qqmusic",
+          component: () => import("@/pages/MvPage.vue"),
+        },
+        {
+          path: "mv/:source(netease|qqmusic|kugou|kuwo|migu)/:vid?",
+          name: "mv",
+          component: () => import("@/pages/MvPage.vue"),
+        },
+        {
           path: "streaming",
           component: () => import("@/pages/Streaming/Index.vue"),
           redirect: "/streaming/songs",

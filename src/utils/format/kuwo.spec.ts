@@ -47,6 +47,12 @@ describe("kwSongToTrack", () => {
     const track = kwSongToTrack(song({ artists: undefined, artist: "周杰伦" }));
     expect(track.artists).toEqual([{ id: "周杰伦", name: "周杰伦" }]);
   });
+
+  it("mvVid 有值时写入 kuwo mvRef，缺省时不写", () => {
+    const withMv: Track = kwSongToTrack(song({ mvVid: "7979910" }));
+    expect(withMv.mvRef).toEqual({ source: "kuwo", vid: "7979910" });
+    expect(kwSongToTrack(song()).mvRef).toBeUndefined();
+  });
 });
 
 describe("kwAlbumToCoverItem", () => {

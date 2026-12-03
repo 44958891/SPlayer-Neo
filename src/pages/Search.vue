@@ -412,12 +412,12 @@ const handlePlayAll = (): void => {
         <Transition name="fade" :duration="150">
           <SButton
             v-if="canPlayAll"
+            v-tooltip="t('common.playAll')"
             type="primary"
             variant="secondary"
             size="small"
             round
             class="shrink-0"
-            :title="t('common.playAll')"
             @click="handlePlayAll"
           >
             <template #icon>

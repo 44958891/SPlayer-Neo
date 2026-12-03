@@ -94,10 +94,11 @@ const onMenuSelect = (key: string): void => {
     <template #title-end>
       <SButton
         v-if="isExternalUrl(info.manifest.homepage)"
+        v-tooltip="info.manifest.homepage"
         circle
         size="tiny"
         variant="text"
-        :title="info.manifest.homepage"
+        :aria-label="info.manifest.homepage"
         @click.stop="openExternal(info.manifest.homepage)"
       >
         <template #icon><IconLucideExternalLink /></template>
@@ -112,8 +113,8 @@ const onMenuSelect = (key: string): void => {
     <template v-if="info.manifest.type !== 'control' || info.status.state === 'error'" #extra>
       <div
         v-if="info.manifest.type !== 'control'"
+        v-tooltip="t('settings.plugins.usage.hint')"
         class="text-xs text-on-surface-variant/70"
-        :title="t('settings.plugins.usage.hint')"
       >
         <div class="flex flex-wrap gap-x-3 font-medium">
           <span>{{ t("settings.plugins.usage.today", { count: usage?.today.calls ?? "—" }) }}</span>

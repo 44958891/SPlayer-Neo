@@ -34,6 +34,9 @@ export const mgSongToTrack = (song: MgSong): Track => {
   const copyrightId = song.copyrightId?.trim();
   if (copyrightId) track.extId = copyrightId;
   if (mgIsVip(song)) track.fee = 1;
+  // 搜索结果 mvList[0].id 实测与 MV 详情 contentId 一致，有值才写 mvRef
+  const mvId = song.mvList?.[0]?.id?.trim();
+  if (mvId) track.mvRef = { source: "migu", vid: mvId };
   return track;
 };
 

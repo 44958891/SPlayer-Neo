@@ -31,6 +31,8 @@ export interface MgSong {
   songAliasName?: string;
   vipType?: string;
   chargeAuditions?: string;
+  /** 关联 MV（id 为 MV contentId，2026-12 实测与 MV 详情 contentId 一致；缺失表示无 MV） */
+  mvList?: Array<{ id?: string; copyrightId?: string; resourceType?: string }>;
 }
 
 /** 咪咕专辑/歌手搜索结果 */

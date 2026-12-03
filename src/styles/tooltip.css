@@ -1,0 +1,68 @@
+/* 共享 tooltip 视觉：STooltip / v-tooltip 指令浮层 / SSlider 进度音量气泡共用
+   颜色绑定主题令牌，浅深主题自动跟随；Artplayer 等宿主可复用类与变量 */
+
+:root {
+  /* 背景：主题亮面板色（RGB 三通道） */
+  --s-tooltip-bg: rgb(var(--s-surface-bright, 255 255 255));
+  /* 文字色 */
+  --s-tooltip-fg: rgb(var(--s-on-surface, 30 30 30));
+  /* 细描边色 */
+  --s-tooltip-border: rgb(var(--s-outline-variant, 128 128 128) / 0.45);
+  /* 柔影 */
+  --s-tooltip-shadow: 0 4px 16px rgb(0 0 0 / 0.16), 0 1px 4px rgb(0 0 0 / 0.1);
+  /* 圆角 */
+  --s-tooltip-radius: 10px;
+  /* 文字尺寸 */
+  --s-tooltip-font-size: 12px;
+  /* 行高 */
+  --s-tooltip-line-height: 1.5;
+  /* 紧凑留白 */
+  --s-tooltip-padding: 5px 10px;
+  /* 限宽：超出换行 */
+  --s-tooltip-max-width: min(320px, calc(100vw - 16px));
+  /* 与触发元素的距离 */
+  --s-tooltip-offset: 8px;
+}
+
+/* 皮肤层：只负责视觉与长文换行，不含定位方案，任意定位载体可直接叠加 */
+.s-tooltip {
+  max-width: var(--s-tooltip-max-width);
+  padding: var(--s-tooltip-padding);
+  border-radius: var(--s-tooltip-radius);
+  border: 1px solid var(--s-tooltip-border);
+  background-color: var(--s-tooltip-bg);
+  color: var(--s-tooltip-fg);
+  box-shadow: var(--s-tooltip-shadow);
+  font-size: var(--s-tooltip-font-size);
+  line-height: var(--s-tooltip-line-height);
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  pointer-events: none;
+}
+
+/* 指令共享浮层私有层：fixed 定位 + 出入过渡 */
+.s-tooltip--fixed {
+  position: fixed;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+
+.s-tooltip--fixed.s-tooltip--visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* 减弱动态效果偏好：去掉过渡只保留显隐 */
+@media (prefers-reduced-motion: reduce) {
+  .s-tooltip--fixed {
+    transition: none;
+    transform: none;
+  }
+}

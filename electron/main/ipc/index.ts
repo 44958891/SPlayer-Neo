@@ -14,6 +14,7 @@ import { registerLastfmIpc } from "./lastfm";
 import { registerNeteaseScrobbleIpc } from "./neteaseScrobble";
 import { registerCacheIpc } from "./cache";
 import { registerDownloadIpc } from "./download";
+import { registerMvIpc } from "./mv";
 import { registerExternalApiIpc } from "./externalApi";
 import { registerMcpIpc } from "./mcp";
 import { registerStatsIpc } from "./stats";
@@ -48,6 +49,7 @@ export const registerIpcHandlers = (): void => {
   registerNeteaseScrobbleIpc();
   registerCacheIpc();
   registerDownloadIpc();
+  registerMvIpc();
   registerExternalApiIpc();
   registerMcpIpc();
   registerAiModelIpc();

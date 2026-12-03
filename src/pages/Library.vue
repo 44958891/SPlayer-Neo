@@ -185,10 +185,11 @@ onUnmounted(() => {
             </template>
           </SButton>
           <SButton
+            v-tooltip="t('library.upgrade.title')"
             variant="secondary"
             circle
             :disabled="tracks.length === 0"
-            :title="t('library.upgrade.title')"
+            :aria-label="t('library.upgrade.title')"
             @click="upgradeDialogOpen = true"
           >
             <template #icon>
@@ -196,10 +197,11 @@ onUnmounted(() => {
             </template>
           </SButton>
           <SButton
+            v-tooltip="t('library.backfill.title')"
             variant="secondary"
             circle
             :disabled="tracks.length === 0"
-            :title="t('library.backfill.title')"
+            :aria-label="t('library.backfill.title')"
             @click="backfillDialogOpen = true"
           >
             <template #icon>

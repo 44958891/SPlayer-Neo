@@ -258,7 +258,7 @@ const errorTitleOf = (id: HotkeyActionId, scope: Scope): string => {
           <div class="px-4 py-2.5 flex items-center gap-3">
             <span class="flex-1 text-sm">{{ t(action.labelKey) }}</span>
 
-            <div class="w-48" :title="errorTitleOf(action.id, 'inApp')">
+            <div v-tooltip="errorTitleOf(action.id, 'inApp')" class="w-48">
               <SInput
                 readonly
                 :model-value="valueOf(action.id, 'inApp')"
@@ -269,7 +269,11 @@ const errorTitleOf = (id: HotkeyActionId, scope: Scope): string => {
               />
             </div>
 
-            <div v-if="action.allowGlobal" class="w-48" :title="errorTitleOf(action.id, 'global')">
+            <div
+              v-if="action.allowGlobal"
+              v-tooltip="errorTitleOf(action.id, 'global')"
+              class="w-48"
+            >
               <SInput
                 readonly
                 :disabled="!hotkey.globalEnabled"
@@ -283,9 +287,10 @@ const errorTitleOf = (id: HotkeyActionId, scope: Scope): string => {
             <div v-else class="w-48 text-center text-sm text-on-surface-variant/30">—</div>
 
             <SButton
+              v-tooltip="t('settings.hotkeys.resetRow')"
               variant="ghost"
               circle
-              :title="t('settings.hotkeys.resetRow')"
+              :aria-label="t('settings.hotkeys.resetRow')"
               @click="resetSingle(action.id)"
             >
               <template #icon><IconLucideRotateCcw /></template>

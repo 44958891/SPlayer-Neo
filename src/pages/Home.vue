@@ -295,13 +295,13 @@ const openArtist = (item: CoverItem): void => {
             <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ recommendSubtitle }}</p>
           </div>
           <SButton
+            v-tooltip="t('home.discovery.refreshHint')"
             variant="tertiary"
             size="small"
             round
             class="shrink-0"
             :disabled="playlistsLoading"
             :aria-label="t('home.discovery.refreshHint')"
-            :title="t('home.discovery.refreshHint')"
             @click="shufflePlaylists"
           >
             <template #icon>

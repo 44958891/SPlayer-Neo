@@ -80,6 +80,11 @@ export const songToTrack = (song: NeteaseSong): Track => {
   const cover = withPicSize(album?.picUrl);
   const coverOriginal = withPicSize(album?.picUrl, 1024);
   const comment = aliasList?.find((s) => s?.trim()) ?? undefined;
+  // 歌曲 raw 自带 MV id（数字 >0 才有效），透传为 MV 引用，播放页可直接取详情而无需再搜索匹配
+  const mvRef =
+    typeof song.mv === "number" && Number.isFinite(song.mv) && song.mv > 0
+      ? { source: "netease" as const, vid: String(song.mv) }
+      : undefined;
   return {
     id: String(song.id),
     source: "netease",
@@ -95,6 +100,7 @@ export const songToTrack = (song: NeteaseSong): Track => {
     quality: pickQuality(song),
     fee: song.fee,
     cloud: song.pc != null ? true : undefined,
+    mvRef,
   };
 };
 

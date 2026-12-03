@@ -33,6 +33,7 @@ const NON_CACHEABLE = new Set([
   "user_detail",
   "song_url",
   "comment",
+  "mv_url",
 ]);
 
 interface CacheEntry {

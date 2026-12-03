@@ -25,6 +25,8 @@ export interface QMSong {
   sizeHiRes?: number;
   hiResSampleRate?: number;
   hiResBitDepth?: number;
+  /** 原始 mv.vid 透传，空串表示数据未提供 */
+  mvVid?: string;
 }
 
 export interface QMAlbumItem {
@@ -130,6 +132,7 @@ export const qqSongToTrack = (song: QMSong): Track => {
     cover,
     coverOriginal:
       song.coverOriginal || (song.albumMid ? qqAlbumCover(song.albumMid, 800) : undefined),
+    mvVid: song.mvVid || undefined,
   };
 };
 

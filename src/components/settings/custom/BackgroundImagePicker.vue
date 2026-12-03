@@ -46,11 +46,16 @@ const handleClear = (): void => {
       <IconLucideImage v-else class="size-6 text-on-surface-variant/50" />
     </div>
     <SButton
+      v-tooltip="
+        theme.imageBackground.src
+          ? t('settings.backgroundImage.replace')
+          : t('settings.backgroundImage.select')
+      "
       variant="secondary"
       size="small"
       circle
       :loading="picking"
-      :title="
+      :aria-label="
         theme.imageBackground.src
           ? t('settings.backgroundImage.replace')
           : t('settings.backgroundImage.select')
@@ -61,10 +66,11 @@ const handleClear = (): void => {
     </SButton>
     <SButton
       v-if="theme.imageBackground.src"
+      v-tooltip="t('settings.backgroundImage.clear')"
       variant="ghost"
       size="small"
       circle
-      :title="t('settings.backgroundImage.clear')"
+      :aria-label="t('settings.backgroundImage.clear')"
       @click="handleClear"
     >
       <template #icon><IconLucideX /></template>

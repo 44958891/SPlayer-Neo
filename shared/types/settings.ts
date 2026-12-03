@@ -422,16 +422,28 @@ export interface WindowStates {
 }
 
 /** 应用更新通道候选值，同时作为运行时校验名单 */
-export const UPDATE_CHANNELS = ["stable", "beta", "alpha", "nightly"] as const;
+export const UPDATE_CHANNELS = ["stable", "beta"] as const;
 
 /** 应用更新通道 */
 export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
+
+/**
+ * 归一化更新通道，保留有效选择，失效值按当前版本回退
+ * @param value - 已保存或导入的通道值
+ * @param version - 当前应用版本
+ * @returns 可用的正式或 Beta 通道
+ */
+export const normalizeUpdateChannel = (value: unknown, version: string): UpdateChannel => {
+  if (value === "stable") return "stable";
+  if (value === "beta") return "beta";
+  return /^\d+\.\d+\.\d+-beta(?:\.|$)/.test(version) ? "beta" : "stable";
+};
 
 /** 应用更新配置 */
 export interface AppUpdateSettings {
   /** 自动检查更新 */
   autoCheck: boolean;
-  /** 更新通道：stable 正式通道 / beta 预览通道 / alpha 内测通道 / nightly 持续构建通道 */
+  /** 更新通道：stable 正式通道 / beta 预览通道 */
   channel: UpdateChannel;
 }
 

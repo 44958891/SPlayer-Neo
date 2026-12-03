@@ -1,12 +1,16 @@
 /* eslint-disable vue/one-component-per-file -- 页面挂载在同一文件声明替身组件 */
-import { flushPromises, mount } from "@vue/test-utils";
+import { config, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { defineComponent, type PropType } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { vTooltip } from "@/directives/tooltip";
 import type { Platform } from "@shared/types/platform";
 import type { PlaylistFavorite } from "@shared/types/playlist";
 import type { Collection, CollectionType } from "@/types/collection";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 const mocks = vi.hoisted(() => ({
   loadCollection: vi.fn(),

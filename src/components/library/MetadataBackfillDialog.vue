@@ -480,7 +480,7 @@ watch(
           />
           <div v-else class="w-4 shrink-0" />
           <div class="flex-1 min-w-0">
-            <div class="text-sm text-on-surface truncate" :title="item.local.path">
+            <div v-tooltip="item.local.path" class="text-sm text-on-surface truncate">
               {{ item.local.title }}
             </div>
             <div class="text-xs text-on-surface-variant/60 truncate">

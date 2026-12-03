@@ -11,6 +11,7 @@ interface AlbumSong {
   interval?: number;
   singer?: Array<{ id?: number; mid?: string; name?: string }>;
   album?: { mid?: string; name?: string };
+  mv?: { vid?: string };
   file?: {
     media_mid?: string;
     size_128mp3?: number;
@@ -58,6 +59,7 @@ const album: QMModule = async (params) => {
         albumMid: song.album?.mid ?? mid,
         duration: (song.interval ?? 0) * 1000,
         mediaMid: song.file?.media_mid ?? "",
+        mvVid: song.mv?.vid ?? "",
         pay: {
           payalbum: song.pay?.pay_month === 0 && (song.pay.price_album ?? 0) > 0 ? 1 : 0,
           payplay: song.pay?.pay_play ?? 0,

@@ -75,6 +75,16 @@ describe("migu 归一化", () => {
     expect(track.album).toEqual({ id: "8592", name: "叶惠美" });
     expect(track.cover).toBe("https://x/cover.webp");
     expect(track.fee).toBe(1);
+    expect(track.mvRef).toBeUndefined();
+  });
+
+  it("mvList[0].id 有值时写入 mvRef（实测与 MV 详情 contentId 一致）", () => {
+    const track = mgSongToTrack({
+      id: "1140505222",
+      name: "圣诞星（feat. 杨瑞代）",
+      mvList: [{ id: "600906000000423829", copyrightId: "600547Y0514", resourceType: "D" }],
+    });
+    expect(track.mvRef).toEqual({ source: "migu", vid: "600906000000423829" });
   });
 
   it("专辑歌曲：相对图片补全 CDN 前缀，时长优先官方值", () => {

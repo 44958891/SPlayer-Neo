@@ -72,8 +72,8 @@ afterEach(() => {
 });
 
 describe("插件取链聚合统计", () => {
-  it("v9→10保留旧数据且迁移幂等，不保存逐请求内容", () => {
-    expect(state.db!.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 10 });
+  it("v9→12保留旧数据且迁移幂等，不保存逐请求内容", () => {
+    expect(state.db!.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 12 });
     state.db!.exec("INSERT INTO plugin_usage_total VALUES ('old', 5, 4, 1)");
     migrateV9(state.db!);
     expect(pluginUsageSnapshot(["old"])!.entries.old.total).toEqual({

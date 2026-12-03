@@ -1,12 +1,16 @@
 /* eslint-disable vue/one-component-per-file -- 路由回归在同一文件声明缓存宿主和歌单详情替身 */
-import { flushPromises, mount } from "@vue/test-utils";
+import { config, flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, h, KeepAlive, nextTick, ref, type Component } from "vue";
 import { createMemoryHistory, createRouter, RouterView, type Router } from "vue-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
+import { vTooltip } from "@/directives/tooltip";
 import type { CoverItem } from "@/types/artist";
 import zhCN from "@/i18n/locales/zh-CN.json";
 import Home from "./Home.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 const mocks = vi.hoisted(() => ({
   discover: {} as Record<string, unknown>,

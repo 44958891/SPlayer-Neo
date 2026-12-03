@@ -13,6 +13,8 @@ import { wsBroadcast } from "@main/server/broadcast";
 import { toCacheUrl } from "@main/utils/protocol";
 import { toMs } from "@main/utils/time";
 import * as mediaService from "@main/services/media";
+import * as mvSession from "@main/services/mvSession";
+import type { MvEnterPayload, MvLeavePayload, MvStatePayload } from "@main/services/mvSession";
 import * as nowPlaying from "@main/services/nowPlaying";
 import * as lastfm from "@main/services/lastfm";
 import * as neteaseScrobble from "@main/services/neteaseScrobble";
@@ -525,6 +527,7 @@ export const registerPlayerIpc = (): void => {
   });
   // 加载音频文件
   ipcMain.handle("player:load", async (_event, source: string, options: LoadOptions = {}) => {
+    mvSession.autoReleaseForUserAudio();
     cancelPendingReinit();
     const autoPlay = options.autoPlay ?? true;
     const authoritative = options.meta ?? null;
@@ -662,6 +665,7 @@ export const registerPlayerIpc = (): void => {
 
   // 恢复播放
   ipcMain.handle("player:play", async () => {
+    mvSession.autoReleaseForUserAudio();
     try {
       await getPlayer().play();
       return { success: true };
@@ -672,6 +676,7 @@ export const registerPlayerIpc = (): void => {
 
   // 暂停播放
   ipcMain.handle("player:pause", () => {
+    mvSession.autoReleaseForUserAudio();
     try {
       getPlayer().pause();
       return { success: true };
@@ -680,8 +685,66 @@ export const registerPlayerIpc = (): void => {
     }
   });
 
+  /**
+   * 按输出模式为 MV 会话释放音频
+   * 共享模式静音保流，独占模式按 player:stop 同等语义彻底释放
+   * @param shared - 是否共享输出模式
+   */
+  const releaseAudioForMv = (shared: boolean): void => {
+    const inst = getPlayer();
+    if (shared) {
+      inst.pause();
+      inst.setVolume(0);
+      return;
+    }
+    loadSeq++;
+    void streamingPlayback.stopStreamingPlayback();
+    cancelPreparedTrack();
+    cancelPendingReinit();
+    activeCueRange = null;
+    setCurrentTransitionRange();
+    inst.stop();
+  };
+
+  /**
+   * MV 会话进入：快照原曲并按输出模式释放音频
+   * @param _event - IPC 事件
+   * @param payload - MV 身份与快照曲目
+   */
+  ipcMain.handle("player:mvEnter", (_event, payload: MvEnterPayload) => {
+    try {
+      return { success: true, data: mvSession.enter(payload, releaseAudioForMv) };
+    } catch (error) {
+      return fail(ErrorCode.UNKNOWN, error);
+    }
+  });
+
+  /**
+   * MV 会话离开：解除门控并按需恢复音量/续播
+   * @param _event - IPC 事件
+   * @param payload - 会话代次与是否续播
+   */
+  ipcMain.handle("player:mvLeave", (_event, payload: MvLeavePayload) => {
+    try {
+      mvSession.leave(payload);
+      return { success: true };
+    } catch (error) {
+      return fail(ErrorCode.UNKNOWN, error);
+    }
+  });
+
+  /**
+   * MV 视频状态同步到 SMTC/托盘
+   * @param _event - IPC 事件
+   * @param payload - 播放状态与进度（毫秒）
+   */
+  ipcMain.on("player:mvUpdateState", (_event, payload: MvStatePayload) => {
+    mvSession.updateState(payload);
+  });
+
   // 停止播放并释放资源
   ipcMain.handle("player:stop", () => {
+    mvSession.autoReleaseForUserAudio();
     loadSeq++;
     void streamingPlayback.stopStreamingPlayback();
     try {
@@ -698,6 +761,7 @@ export const registerPlayerIpc = (): void => {
 
   // 跳转到指定播放位置
   ipcMain.handle("player:seek", async (_event, positionMs: number) => {
+    mvSession.autoReleaseForUserAudio();
     const seq = ++loadSeq;
     try {
       const enginePositionMs = toEnginePositionMs(positionMs);
@@ -718,6 +782,7 @@ export const registerPlayerIpc = (): void => {
 
   // 设置音量（0.0 ~ 1.0）
   ipcMain.handle("player:setVolume", (_event, volume: number) => {
+    mvSession.autoReleaseForUserAudio();
     try {
       getPlayer().setVolume(volume);
       mediaService.setVolume(volume);
@@ -982,6 +1047,43 @@ export const registerPlayerIpc = (): void => {
   // 系统媒体事件处理
   mediaService.onEvent((event: MediaEvent) => {
     try {
+      // MV 会话期间 SMTC 转发给视频，真实切曲先退出 MV
+      if (mvSession.isActive()) {
+        switch (event.type) {
+          case "Play":
+            mvSession.forwardPlay();
+            break;
+          case "Pause":
+            mvSession.forwardPause();
+            break;
+          case "Stop":
+            mvSession.notifyUserAudioExit();
+            mvSession.autoReleaseForUserAudio();
+            loadSeq++;
+            void streamingPlayback.stopStreamingPlayback();
+            cancelPreparedTrack();
+            cancelPendingReinit();
+            activeCueRange = null;
+            setCurrentTransitionRange();
+            getPlayer().stop();
+            break;
+          case "Seek":
+            if (event.positionMs != null) mvSession.forwardSeek(event.positionMs);
+            break;
+          case "SetVolume":
+            if (event.volume != null && 0 <= event.volume && event.volume <= 1) {
+              mvSession.forwardVolume(event.volume);
+            }
+            break;
+          case "NextTrack":
+            sendToMain("player:event", { type: "next" });
+            break;
+          case "PrevTrack":
+            sendToMain("player:event", { type: "prev" });
+            break;
+        }
+        return;
+      }
       const inst = getPlayer();
       switch (event.type) {
         case "Play":

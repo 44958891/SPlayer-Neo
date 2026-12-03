@@ -1,9 +1,13 @@
-import { mount } from "@vue/test-utils";
+import { config, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PlaybackQualityStatus } from "@shared/types/playbackQuality";
+import { vTooltip } from "@/directives/tooltip";
 import i18n from "@/i18n";
 import { qualityLevelLabel } from "@/utils/qualityBadge";
 import QualityStatusIndicator from "./QualityStatusIndicator.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 const below: PlaybackQualityStatus = {
   selection: "netease:hires",

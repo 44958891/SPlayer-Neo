@@ -7,7 +7,7 @@ import { store } from "@main/store";
 import { isDev, isMac, isPortable, isAppX } from "@main/utils/config";
 import { updaterLog } from "@main/utils/logger";
 import type { UpdateEvent, UpdateMeta, UpdateMode, UpdateState } from "@shared/types/update";
-import { UPDATE_CHANNELS, type UpdateChannel } from "@shared/types/settings";
+import { normalizeUpdateChannel, type UpdateChannel } from "@shared/types/settings";
 
 const { autoUpdater } = electronUpdater;
 const RELEASES_URL = "https://github.com/44958891/SPlayer-Neo/releases";
@@ -31,11 +31,12 @@ const getMode = (): UpdateMode => {
   return "external";
 };
 
-/** 使用已保存的更新通道，未配置或无效时默认稳定版 */
-const getChannel = (): UpdateChannel => {
-  const value = store.get("update.channel");
-  return UPDATE_CHANNELS.includes(value) ? value : "stable";
-};
+/**
+ * 读取可用通道，失效值按当前应用版本回退
+ * @returns 归一化后的更新通道
+ */
+const getChannel = (): UpdateChannel =>
+  normalizeUpdateChannel(store.get("update.channel"), app.getVersion());
 
 let state: UpdateState = {
   revision: 0,
@@ -79,16 +80,12 @@ const publish = (
   } satisfies UpdateEvent);
 };
 
-/** 只在更新器空闲时修改 provider，避免进行中的任务读取另一个通道。 */
+/** 仅在空闲时应用正式或 Beta 通道，避免影响进行中的任务 */
 const applyChannel = (): void => {
   autoUpdater.channel = state.channel === "stable" ? "latest" : state.channel;
-  autoUpdater.allowPrerelease = state.channel !== "stable";
+  autoUpdater.allowPrerelease = state.channel === "beta";
   autoUpdater.allowDowngrade = false;
-  autoUpdater.setFeedURL(
-    state.channel === "nightly"
-      ? { provider: "generic", url: `${RELEASES_URL}/download/nightly` }
-      : { provider: "github", owner: "44958891", repo: "SPlayer-Neo" },
-  );
+  autoUpdater.setFeedURL({ provider: "github", owner: "44958891", repo: "SPlayer-Neo" });
 };
 
 /**
@@ -98,7 +95,7 @@ const applyChannel = (): void => {
  */
 const toMeta = (info: UpdateInfo): UpdateMeta => {
   const notes = info.releaseNotes;
-  const tag = state.channel === "nightly" ? "nightly" : `v${info.version}`;
+  const tag = `v${info.version}`;
   return {
     version: info.version,
     releaseNotes:
@@ -111,7 +108,7 @@ const toMeta = (info: UpdateInfo): UpdateMeta => {
 
 /**
  * 串行检查，仅保留通道切换后最后一次待执行请求
- * @param manual - 手动检查允许重新获取下载失败的目标，避免 Nightly 覆盖后反复使用旧链接
+ * @param manual - 手动检查允许重新获取下载失败的目标，避免反复使用失效链接
  */
 const runCheck = (manual: boolean): void => {
   if (disposed || state.mode === "store") return;
@@ -265,13 +262,12 @@ export const quitAndInstall = (): UpdateState => {
   return getUpdateState();
 };
 
-/** 下载链接来自已验证的检查结果，商店版交给商店管理。 */
+/** 打开已验证的发布页，商店版交给商店管理 */
 export const openDownloadPage = (): void => {
   void shell.openExternal(
     state.mode === "store"
       ? "ms-windows-store://updates"
-      : (state.meta?.releaseUrl ??
-          (state.channel === "nightly" ? `${RELEASES_URL}/tag/nightly` : RELEASES_URL)),
+      : (state.meta?.releaseUrl ?? RELEASES_URL),
   );
 };
 

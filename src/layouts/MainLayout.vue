@@ -28,6 +28,8 @@ const routeTransitionName = computed(() => {
 
 /** 路由 key */
 const routeKey = computed(() => {
+  // MV 页跨 vid 复用同一实例：切换 MV 不重挂载，避免互斥会话反复退出恢复
+  if (route.name === "mv" || route.name === "mv-qqmusic") return "mv";
   const hasParam = route.matched.some((m) => m.path.includes(":"));
   return hasParam ? route.path : (route.matched[1]?.path ?? route.path);
 });
@@ -163,6 +165,8 @@ const playerBarInnerClass = computed(() => {
 
   <!-- Toast -->
   <SToast :max="1" />
+  <!-- MV 同曲匹配选择 -->
+  <MvMatchDialog />
   <!-- 性能监视器 -->
   <SPerformanceMonitor v-if="appearance.showPerformanceMonitor" />
   <!-- Dialog -->

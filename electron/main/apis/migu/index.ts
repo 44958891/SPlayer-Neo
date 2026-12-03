@@ -11,8 +11,8 @@ import { modules } from "./modules";
 const DEFAULT_TTL = 2 * 60 * 1000;
 const MAX_ENTRIES = 200;
 
-/** 不缓存模块（评论需刷新取新，匹配 id 缓存由 service 层管理） */
-const NON_CACHEABLE = new Set(["comment"]);
+/** 不缓存模块（评论需刷新取新；mv_url 取链需实时，mv_comments 同评论语义） */
+const NON_CACHEABLE = new Set(["comment", "mv_url", "mv_comments"]);
 
 interface CacheEntry {
   value: unknown;

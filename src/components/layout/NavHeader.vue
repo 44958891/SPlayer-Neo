@@ -124,12 +124,13 @@ const toggleThemeLiquid = (e?: MouseEvent): void => {
       <NavSearch />
       <SButton
         v-if="update.hasUpdate"
+        v-tooltip="t('update.dialogTitle')"
         class="app-no-drag shrink-0 lt-md:hidden"
         variant="tertiary"
         circle
         :size="40"
         :icon-size="20"
-        :title="t('update.dialogTitle')"
+        :aria-label="t('update.dialogTitle')"
         @click="update.openDialog()"
       >
         <template #icon><IconLucideCircleArrowUp /></template>
@@ -141,11 +142,12 @@ const toggleThemeLiquid = (e?: MouseEvent): void => {
     <div class="flex items-center gap-2 sm:gap-3 shrink-0">
       <!-- 主题切换：独立圆钮，放在头像左侧；液体动画从这颗按钮下缘流出 -->
       <SButton
+        v-tooltip="themeLabel"
         class="app-no-drag shrink-0"
         variant="tertiary"
         circle
         :size="40"
-        :title="themeLabel"
+        :aria-label="themeLabel"
         data-theme-trigger
         @click="toggleThemeLiquid"
       >

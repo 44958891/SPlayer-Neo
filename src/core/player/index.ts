@@ -49,6 +49,14 @@ import {
 } from "@/services/nextTrackPreloader";
 import { getNextTrackCandidate } from "./candidate";
 import { installPlayStats, onTrackEnded } from "./stats";
+import {
+  registerMvAudioGateway,
+  registerMvOpEpoch,
+  noteUserAudioAction,
+  isActiveMvSession,
+  applyMvVolume,
+  disposeMvPlaybackSession,
+} from "@/services/mvPlaybackSession";
 import { useFavorite } from "@/composables/useFavorite";
 import { extractColorFromUrl } from "@/utils/color";
 import { handleError, isSkippableError } from "@/utils/errors";
@@ -778,6 +786,7 @@ const loadTrack = async (
         } else if (resolved.cacheRequest) {
           cacheScheduler.schedule(track.id, resolved.cacheRequest);
         }
+        if (isActiveMvSession()) return;
         scheduleNextTrackPreload();
       } else if (result.error) {
         handleError(result.error);
@@ -829,6 +838,7 @@ const restorePreviousSource = async (
   if (resumePosition > 0) await seek(resumePosition, trackToken);
   if (!shouldContinue()) return false;
   if (shouldPlay) await play();
+  if (isActiveMvSession()) return false;
   scheduleNextTrackPreload();
   return true;
 };
@@ -843,13 +853,15 @@ const restorePreviousSource = async (
 export const reloadCurrentTrack = async (
   forcePlay?: boolean,
   forceNewQuality = false,
+  resumeMs?: number,
 ): Promise<boolean> => {
   const media = useMediaStore();
   const track = media.track;
   if (!track || track.source === "local") return false;
   const status = useStatusStore();
   const shouldPlay = forcePlay ?? status.isPlaying;
-  const resumePosition = Math.round(playback.getCurrentTime());
+  // 显式传入恢复进度时不读插值时间（独占释放后已归零）
+  const resumePosition = Math.round(resumeMs ?? playback.getCurrentTime());
   // 快照当前已接受的音源：显式切换失败时恢复，避免用户被留在停止态或无声降档
   const previousSource = status.currentSource;
   const previousProvenance = media.detail?.qualityProvenance;
@@ -872,6 +884,8 @@ export const reloadCurrentTrack = async (
   );
   // 被更新的加载接管：由它负责结果，不算本次失败
   if (loaded.status === "cancelled") return true;
+  // MV 恢复在途期间新会话进入：立即中止，恢复由新会话的音频接管
+  if (isActiveMvSession()) return false;
   /** 显式切换失败：明确告知目标不可达并恢复先前音源，不做无声降档 */
   const failExplicitSwitch = async (): Promise<boolean> => {
     toast.error(i18n.global.t("quality.playback.targetUnavailable"));
@@ -907,7 +921,8 @@ export const reloadCurrentTrack = async (
   // 没有任何提供者能交付所选目标：恢复先前音源并明确告知，不做无声降档
   if (loaded.qualityShortfall && forceNewQuality) return await failExplicitSwitch();
   if (resumePosition > 0) await seek(resumePosition, myToken);
-  if (myToken !== trackToken) return true;
+  // seek 在途期间新 MV 会话进入：不再续播，交由新会话
+  if (isActiveMvSession() || myToken !== trackToken) return true;
   if (shouldPlay) await play();
   if (loaded.qualityShortfall) {
     // 非显式切换拿到可播降档来源：如实提示，不按请求档位写入缓存
@@ -915,6 +930,7 @@ export const reloadCurrentTrack = async (
   } else if (loaded.resolved.cacheRequest) {
     cacheScheduler.schedule(track.id, loaded.resolved.cacheRequest);
   }
+  if (isActiveMvSession()) return false;
   scheduleNextTrackPreload();
   return true;
 };
@@ -962,8 +978,46 @@ let isRestoringLastTrack = false;
 /** 冷启动恢复期间用户是否请求了播放 */
 let pendingPlayAfterRestore = false;
 
+// 向 MV 会话暴露播放操作代次：leave 在途的用户音频操作以此判定放弃恢复
+registerMvOpEpoch(() => trackToken);
+
+/**
+ * MV 独占模式退出后的原曲恢复执行器
+ *
+ * 本地曲走"暂停加载 → seek 回进度 → 按快照续播"；在线曲复用 reloadCurrentTrack
+ * 从暂停点重载，加载与 seek 均持有 trackToken，期间任何新操作会自然取消恢复
+ */
+registerMvAudioGateway({
+  restore: async ({ token, positionMs, autoPlay }) => {
+    const track = useMediaStore().track;
+    // 代次信息由会话持有；会话仍活跃即说明已被新 MV 取代，放弃恢复
+    if (!track || isActiveMvSession()) return false;
+    void token;
+    const myToken = ++trackToken;
+    // 恢复受专用操作代次与新会话双重约束：期间任何用户操作或新 MV 进入都会中止
+    const shouldContinue = () => myToken === trackToken && !isActiveMvSession();
+    if (track.source === "local") {
+      if (!track.path) return false;
+      invalidateNextTrackPreload();
+      lyricLoader.beginLoad();
+      const result = await load(track.path, false, track, {
+        playbackSource: { provider: "local" },
+        shouldContinue,
+      });
+      if (!shouldContinue() || !result.ok) return false;
+      if (positionMs > 0) await seek(positionMs, myToken);
+      if (!shouldContinue()) return true;
+      if (autoPlay) await play();
+      return true;
+    }
+    // 在线曲显式回快照进度：独占 stop 后引擎时间已归零，不能取当前插值
+    return await reloadCurrentTrack(autoPlay, false, positionMs);
+  },
+});
+
 /** 恢复播放 */
 export const play = async (): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   if (isRestoringLastTrack) {
     pendingPlayAfterRestore = true;
@@ -1004,6 +1058,7 @@ export const togglePlay = (): void => {
 
 /** 暂停播放 */
 export const pause = async (): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   const prev = status.state;
   status.state = "paused";
@@ -1024,6 +1079,7 @@ export const invalidatePlaybackOperation = (): number => {
 
 /** 停止播放并重置进度 */
 export const stop = async (): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const token = invalidatePlaybackOperation();
   invalidateNextTrackPreload();
   const status = useStatusStore();
@@ -1068,6 +1124,8 @@ export const isSeeking = (): boolean => seekTarget !== null;
  * @param operationToken - 内部恢复操作持有的令牌，省略时视为用户主动跳转
  */
 export const seek = async (posMs: number, operationToken?: number): Promise<void> => {
+  // 内部恢复持有的 seek 不算用户操作；用户主动 seek 先退出 MV
+  if (operationToken === undefined && isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   // 歌曲加载中 seek 无意义：引擎此刻没有可 seek 的解码线程，
   // 且 seekTarget 残留会让加载完成后的 position 推送被持续丢弃
@@ -1095,6 +1153,7 @@ export const seek = async (posMs: number, operationToken?: number): Promise<void
  * @param posMs - 目标位置（毫秒）
  */
 export const markSeek = (posMs: number): void => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   if (status.trackLoading) return;
   invalidatePlaybackOperation();
@@ -1143,6 +1202,12 @@ export const applySavedVolumeForActiveDevice = async (): Promise<void> => {
  * @param vol - 音量值（0.0 ~ 1.0）
  */
 export const setVolume = async (vol: number): Promise<void> => {
+  if (isActiveMvSession()) {
+    // MV 期间音量作用于视频，不触碰已静音的引擎快照
+    useStatusStore().volume = vol;
+    applyMvVolume(vol);
+    return;
+  }
   const result = await window.api.player.setVolume(vol);
   if (result.success) {
     useStatusStore().volume = vol;
@@ -1221,6 +1286,7 @@ export const playFrom = async (
   context?: PlaybackContext,
 ): Promise<void> => {
   if (items.length === 0) return;
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   const media = useMediaStore();
   // 退出特殊模式
@@ -1260,6 +1326,7 @@ const resumeAfterTagWrite = async (
   if (resumeMs > 0) await seek(resumeMs, myToken);
   if (myToken !== trackToken) return;
   if (wasPlaying) await play();
+  if (isActiveMvSession()) return;
   scheduleNextTrackPreload();
 };
 
@@ -1314,6 +1381,7 @@ export const saveTrackTags = async (edits: TagEditRequest[]): Promise<TagWriteOu
  * @param tracks - 网易云智能推荐曲目
  */
 export const playHeartMode = async (tracks: readonly Track[]): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   if (tracks.length === 0) return;
   const status = useStatusStore();
   queue.setQueue(tracks);
@@ -1337,6 +1405,7 @@ export const exitHeartMode = (): void => {
  * @returns 是否成功进入并开始播放
  */
 export const playPersonalFm = async (options?: PersonalFmOptions): Promise<boolean> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   const track = await fm.start(options);
   if (!track) return false;
@@ -1362,6 +1431,7 @@ export const dislikeFmTrack = async (): Promise<void> => {
  * @param autoPlay - 是否自动播放
  */
 export const nextTrack = async (autoPlay = true): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   // 私人 FM
   if (status.fmMode) {
@@ -1406,6 +1476,7 @@ export const trySmartTransition = async (
   const status = useStatusStore();
   if (
     transitionInFlight ||
+    isActiveMvSession() ||
     settings.player.transitionMode !== "crossfade" ||
     !status.isPlaying ||
     status.trackLoading ||
@@ -1509,6 +1580,7 @@ export const trySmartTransition = async (
  * @param index - 队列位置
  */
 export const playAtIndex = async (index: number): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   if (index < 0 || index >= queue.queueLength.value) return;
   if (index === status.playIndex) {
@@ -1529,6 +1601,7 @@ export const playAtIndex = async (index: number): Promise<void> => {
 
 /** 播放上一首，首位时回绕到末尾 */
 export const prevTrack = async (): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   if (status.fmMode) return;
   if (queue.queueLength.value === 0) return;
@@ -1721,6 +1794,7 @@ export const insertManyToQueue = (
  * 如果是当前正在播放的歌曲则继续播放，不重新加载
  */
 export const playNow = async (item: Track, context?: PlaybackContext): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const status = useStatusStore();
   const media = useMediaStore();
   // 同一首歌且已成功加载
@@ -1756,6 +1830,7 @@ export const createLocalTrack = (filePath: string): Track => {
  * @param filePath - 本地音频绝对路径
  */
 export const playFile = async (filePath: string): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   const item = createLocalTrack(filePath);
   await playNow(item, {
     originId: "local-file",
@@ -1769,6 +1844,7 @@ export const playFile = async (filePath: string): Promise<void> => {
  * @param filePaths - 本地音频绝对路径列表
  */
 export const playFiles = async (filePaths: string[]): Promise<void> => {
+  if (isActiveMvSession()) noteUserAudioAction();
   if (filePaths.length === 0) return;
   const tracks = filePaths.map(createLocalTrack);
   await playFrom(tracks, 0, {
@@ -1874,6 +1950,7 @@ export const initPlayer = async (): Promise<void> => {
   }
   // 下一首预载的监听器
   installNextTrackPreloadWatchers();
+  if (isActiveMvSession()) return;
   scheduleNextTrackPreload();
 };
 
@@ -1933,6 +2010,7 @@ export const restoreLastTrack = async (): Promise<void> => {
 
 /** 清理事件订阅 */
 export const disposePlayer = (): void => {
+  disposeMvPlaybackSession();
   disposeNextTrackPreload();
   if (unsubscribe) {
     unsubscribe();

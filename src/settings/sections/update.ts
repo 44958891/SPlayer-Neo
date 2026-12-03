@@ -1,6 +1,6 @@
 import type { SettingSection } from "@/types/settings-schema";
-import { UPDATE_CHANNELS } from "@shared/types/settings";
-import { IS_APPX } from "@/utils/config";
+import { normalizeUpdateChannel, UPDATE_CHANNELS } from "@shared/types/settings";
+import { APP_VERSION, IS_APPX } from "@/utils/config";
 import { useUpdateStore } from "@/stores/update";
 
 export const updateSection: SettingSection = {
@@ -16,9 +16,9 @@ export const updateSection: SettingSection = {
         value: channel,
         labelKey: `settings.updateChannel.${channel}`,
       })),
-      defaultValue: "stable",
+      defaultValue: normalizeUpdateChannel(undefined, APP_VERSION),
       confirm: {
-        when: (next) => next === "beta" || next === "alpha" || next === "nightly",
+        when: (next) => next === "beta",
         titleKey: "settings.confirm.testChannelTitle",
         contentKey: "settings.confirm.testChannelContent",
         type: "warning",

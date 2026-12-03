@@ -84,9 +84,9 @@ const handleChange = (val: string): void => {
           <SelectItem
             v-for="opt in options"
             :key="String(opt.value)"
+            v-tooltip="opt.label"
             :value="String(opt.value)"
             :disabled="opt.disabled"
-            :title="opt.label"
             :style="opt.style"
             :class="[
               'relative flex items-center h-8 px-2.5 pr-7 rounded-md cursor-pointer outline-none focus-visible:outline-none transition-colors duration-200 data-[disabled]:opacity-45 data-[disabled]:cursor-not-allowed',

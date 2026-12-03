@@ -17,6 +17,7 @@ interface TrackInfo {
   interval: number;
   singer?: Array<{ name?: string; mid?: string }>;
   album?: { name?: string; mid?: string };
+  mv?: { vid?: string };
   file?: Record<string, number | string>;
 }
 
@@ -42,6 +43,7 @@ const songInfo: QMModule = async (params) => {
       album: track.album?.name ?? "",
       albumMid: track.album?.mid ?? "",
       duration: (track.interval ?? 0) * 1000,
+      mvVid: track.mv?.vid ?? "",
       file: track.file,
     },
   };

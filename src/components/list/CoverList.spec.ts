@@ -1,9 +1,13 @@
-import { mount } from "@vue/test-utils";
+import { config, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
+import { vTooltip } from "@/directives/tooltip";
 import type { CoverItem } from "@/types/artist";
 import CoverCard from "./CoverCard.vue";
 import CoverList from "./CoverList.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 vi.mock("@/composables/useFloatingPlayerBar", () => ({
   useFloatingPlayerBar: () => ({ isFloatingBar: false, PLAYER_BAR_GAP: 100 }),
@@ -35,7 +39,7 @@ describe("跨平台封面列表", () => {
     const cards = wrapper.findAllComponents(CoverCard);
     expect(cards.map((card) => card.props("item").source)).toEqual(["kuwo", "qqmusic"]);
     expect(cards[0].text()).toContain("Kuwo playlist");
-    expect(cards[0].find('[title="酷我音乐"]').text()).toBe("KW");
+    expect(cards[0].find('[aria-label="酷我音乐"]').text()).toBe("KW");
     await cards[0].trigger("click");
     expect(wrapper.emitted("click")?.[0]).toEqual([sameId[1]]);
     expect(warn.mock.calls.flat().join(" ")).not.toContain("Duplicate keys");
@@ -47,7 +51,7 @@ describe("跨平台封面列表", () => {
       props: { item: sameId[0] },
       global: { stubs: { SImg: true, IconLucidePlay: true, IconLucideUser: true } },
     });
-    expect(wrapper.find('[title="QQ音乐"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="QQ音乐"]').exists()).toBe(false);
     wrapper.unmount();
     const legacy = mount(CoverCard, {
       props: { item: { id: "old", title: "Legacy", trackCount: 0 }, showSource: true },

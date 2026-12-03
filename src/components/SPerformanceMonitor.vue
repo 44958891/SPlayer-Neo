@@ -179,6 +179,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    v-tooltip="`click to switch · ${rangeText}`"
     class="fixed z-9999 px-2 py-1.5 rounded-lg select-none bg-surface-bright text-on-surface border border-solid border-outline-variant/30 shadow-lg flex flex-col gap-1 app-no-drag"
     :class="dragging ? 'cursor-grabbing' : 'cursor-grab'"
     :style="
@@ -186,7 +187,6 @@ onBeforeUnmount(() => {
         ? { top: `${pos.y}px`, left: `${pos.x}px`, right: 'auto' }
         : { top: '5rem', right: '1rem' }
     "
-    :title="`click to switch · ${rangeText}`"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"

@@ -391,11 +391,11 @@ onBeforeUnmount(() => {
               <!-- 收藏到本地歌单 -->
               <SButton
                 v-if="favorite.available.value"
+                v-tooltip="favoriteHint"
                 :type="favorite.isFavorite.value ? 'primary' : 'default'"
                 variant="secondary"
                 round
                 :loading="favorite.busy.value"
-                :title="favoriteHint"
                 :aria-label="favoriteHint"
                 :aria-pressed="favorite.isFavorite.value"
                 @click="favorite.toggle"

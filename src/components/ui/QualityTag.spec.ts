@@ -1,12 +1,32 @@
-import { mount } from "@vue/test-utils";
+import { config, mount } from "@vue/test-utils";
 import type { DOMWrapper } from "@vue/test-utils";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioQuality } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
 import type { QualityProvenance } from "@shared/types/quality";
+import { vTooltip } from "@/directives/tooltip";
 import { qualityArtworkForFamily } from "@/utils/qualityArtwork";
 import i18n from "@/i18n";
 import QualityTag from "./QualityTag.vue";
+
+// 隔离测试环境无全局指令注册，统一本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
+
+/**
+ * 触发 v-tooltip 延迟显示并读取共享浮层文本
+ * @param wrapper - 已挂载组件
+ * @returns 浮层文本
+ */
+const tooltipText = (wrapper: {
+  element: Element;
+  find: (selector: string) => DOMWrapper<Element>;
+}): string => {
+  // 指令对已断连元素不调度显示，先接回文档
+  if (!wrapper.element.isConnected) document.body.appendChild(wrapper.element);
+  wrapper.find("span.quality-tag").trigger("mouseenter");
+  vi.advanceTimersByTime(300);
+  return document.getElementById("s-tooltip-layer")?.textContent ?? "";
+};
 
 /** 构造有损规格文件
  * @param bitRate - 比特率
@@ -64,6 +84,23 @@ const emblemPaths = (wrapper: { findAll: (selector: string) => DOMWrapper<Elemen
 
 beforeEach(() => {
   i18n.global.locale.value = "zh-CN";
+  vi.useFakeTimers();
+  // 同步执行 RAF，保证浮层淡入类名即时生效
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    cb(0);
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+});
+
+afterEach(() => {
+  // 复位共享浮层状态：让仍挂在文档上的旧目标收到 leave，避免跨用例持层
+  document
+    .querySelector('[aria-describedby~="s-tooltip-layer"]')
+    ?.dispatchEvent(new Event("mouseleave"));
+  document.getElementById("s-tooltip-layer")?.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("QualityTag 渲染", () => {
@@ -82,7 +119,7 @@ describe("QualityTag 渲染", () => {
     expect(wrapper.classes()).not.toContain("quality-tone--cover");
     expect(wrapper.text()).toBe("臻品母带");
     expect(wrapper.find(".quality-name").text()).toBe("臻品母带");
-    const tooltip = wrapper.find("span[title]").attributes("title") ?? "";
+    const tooltip = tooltipText(wrapper);
     expect(tooltip).toContain("QQ音乐");
     expect(tooltip).toContain("FLAC · 24bit · 192.0kHz");
     expect(tooltip).toContain("音源接口响应已确认");
@@ -95,7 +132,7 @@ describe("QualityTag 渲染", () => {
     expect(wrapper.text()).toBe("臻品全景声");
     expect(wrapper.classes()).toContain("quality-tone--spatial");
     expect(wrapper.classes()).not.toContain("quality-tone--spatial-plus");
-    const tooltip = wrapper.find("span[title]").attributes("title") ?? "";
+    const tooltip = tooltipText(wrapper);
     expect(tooltip).toContain("目标档位：臻品全景声 2.0");
     expect(tooltip).toContain("来源档位：atmos");
     expect(tooltip).toContain("音源插件声明档位，未经解码独立验证");
@@ -171,7 +208,7 @@ describe("QualityTag 渲染", () => {
   it("通用档位按偏好目标渲染短码与本地化提示", () => {
     const master = mount(QualityTag, { props: { level: "jymaster" } });
     expect(master.text()).toBe("Master");
-    expect(master.find("span[title]").attributes("title")).toBe("超清母带");
+    expect(tooltipText(master)).toBe("超清母带");
     expect(master.classes()).toContain("quality-tone--master");
     expect(emblemPaths(master)).toEqual([...qualityArtworkForFamily("master").paths]);
 
@@ -211,7 +248,7 @@ describe("QualityTag 渲染", () => {
     expect(wrapper.classes()).toContain("quality-tone--standard");
     expect(wrapper.classes()).not.toContain("quality-tone--master");
     expect(wrapper.text()).toContain("LQ");
-    expect(wrapper.find("span[title]").attributes("title")).toContain("实测参数与声明档位不符");
+    expect(tooltipText(wrapper)).toContain("实测参数与声明档位不符");
     expect(wrapper.findAll("img")).toHaveLength(0);
   });
 
@@ -219,7 +256,7 @@ describe("QualityTag 渲染", () => {
     const wrapper = mount(QualityTag, { props: { quality: flac(192000, 24), measured: true } });
     expect(wrapper.text()).toBe("Master");
     expect(wrapper.classes()).toContain("quality-tone--master");
-    expect(wrapper.find("span[title]").attributes("title")).toContain("超清母带");
+    expect(tooltipText(wrapper)).toContain("超清母带");
     expect(emblemPaths(wrapper)).toEqual([...qualityArtworkForFamily("master").paths]);
   });
 
@@ -298,7 +335,7 @@ describe("QualityTag 渲染", () => {
     const kugou = mount(QualityTag, {
       props: { quality: flac(192000, 24), provenance: cases[2][0], measured: true },
     });
-    const tooltip = kugou.find("span[title]").attributes("title") ?? "";
+    const tooltip = tooltipText(kugou);
     expect(tooltip).toContain("酷狗音乐");
     expect(tooltip).toContain("来源档位：kugou-master");
   });

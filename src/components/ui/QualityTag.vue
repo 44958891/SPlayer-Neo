@@ -45,12 +45,12 @@ const artwork = computed(() => (view.value ? qualityArtworkFor(view.value) : nul
 <template>
   <span
     v-if="view && artwork"
+    v-tooltip="view.tooltip"
     class="quality-tag quality-tone"
     :class="[
       `quality-tone--${artwork.family}`,
       { 'quality-tone--cover': cover, 'quality-tone--warning': view.mismatch },
     ]"
-    :title="view.tooltip"
   >
     <QualityIcon :family="artwork.family" class="quality-tag-icon" />
     <span class="quality-name">{{ view.label }}</span>

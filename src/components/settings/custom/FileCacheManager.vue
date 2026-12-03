@@ -108,18 +108,28 @@ const requestClearAll = async (): Promise<void> => {
     >
       <div class="min-w-0 flex-1">
         <div class="text-base">{{ t("settings.cacheDir.label") }}</div>
-        <div class="text-sm text-on-surface-variant/70 mt-0.5 truncate font-mono" :title="cacheDir">
+        <div
+          v-tooltip="cacheDir"
+          class="text-sm text-on-surface-variant/70 mt-0.5 truncate font-mono"
+        >
           {{ cacheDir || "—" }}
         </div>
       </div>
       <div class="shrink-0 flex items-center gap-2">
-        <SButton variant="ghost" circle :title="t('settings.cacheDir.open')" @click="handleOpenDir">
+        <SButton
+          v-tooltip="t('settings.cacheDir.open')"
+          variant="ghost"
+          circle
+          :aria-label="t('settings.cacheDir.open')"
+          @click="handleOpenDir"
+        >
           <template #icon><IconLucideFolderOpen /></template>
         </SButton>
         <SButton
+          v-tooltip="t('settings.cacheDir.reset')"
           variant="ghost"
           circle
-          :title="t('settings.cacheDir.reset')"
+          :aria-label="t('settings.cacheDir.reset')"
           @click="handleResetDir"
         >
           <template #icon><IconLucideRotateCcw /></template>
@@ -143,10 +153,11 @@ const requestClearAll = async (): Promise<void> => {
           <span class="text-on-surface tabular-nums">{{ formatFileSize(totalSize) }}</span>
         </span>
         <SButton
+          v-tooltip="t('settings.cacheUsage.refresh')"
           variant="ghost"
           circle
           :loading="loading"
-          :title="t('settings.cacheUsage.refresh')"
+          :aria-label="t('settings.cacheUsage.refresh')"
           @click="refresh"
         >
           <template #icon><IconLucideRefreshCw /></template>
@@ -162,7 +173,10 @@ const requestClearAll = async (): Promise<void> => {
             />
             <div class="flex-1 min-w-0">
               <div class="text-sm">{{ t(`settings.cacheCategory.${stat.id}`) }}</div>
-              <div class="text-xs text-on-surface-variant/60 truncate font-mono" :title="stat.path">
+              <div
+                v-tooltip="stat.path"
+                class="text-xs text-on-surface-variant/60 truncate font-mono"
+              >
                 {{ stat.path || "—" }}
               </div>
             </div>
@@ -170,11 +184,12 @@ const requestClearAll = async (): Promise<void> => {
               {{ formatFileSize(stat.size) }}
             </div>
             <SButton
+              v-tooltip="t('settings.cacheCategoryClear.label')"
               variant="ghost"
               circle
               :loading="clearingId === stat.id"
               :disabled="stat.size === 0"
-              :title="t('settings.cacheCategoryClear.label')"
+              :aria-label="t('settings.cacheCategoryClear.label')"
               @click="requestClear(stat.id)"
             >
               <template #icon><IconLucideTrash2 /></template>

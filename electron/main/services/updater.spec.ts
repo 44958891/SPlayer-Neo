@@ -4,6 +4,7 @@ import { flushPromises } from "@vue/test-utils";
 
 const mocks = vi.hoisted(() => ({
   channel: "stable",
+  version: "1.2.0-beta.9",
   autoCheck: true,
   packaged: true,
   dev: false,
@@ -23,7 +24,7 @@ vi.mock("electron", () => ({
     get isPackaged() {
       return mocks.packaged;
     },
-    getVersion: () => "1.2.0-nightly.900",
+    getVersion: () => mocks.version,
   },
   shell: { openExternal: mocks.open },
 }));
@@ -91,6 +92,7 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     vi.clearAllMocks();
     Object.assign(mocks, {
       channel: "stable",
+      version: "1.2.0-beta.9",
       autoCheck: true,
       packaged: true,
       dev: false,
@@ -111,7 +113,7 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     }
   });
 
-  it("nightly 安装版尊重显式 stable，且下载完成后不自动退出安装", async () => {
+  it("Beta 安装版尊重显式 stable，且下载完成后不自动退出安装", async () => {
     const service = await import("./updater");
     service.initUpdater();
     service.checkForUpdates(true);
@@ -125,6 +127,37 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     expect(service.getUpdateState().phase).toBe("downloaded");
     expect(updater.autoInstallOnAppQuit).toBe(false);
     expect(mocks.install).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["1.2.0-beta.10", "alpha", "beta"],
+    ["1.2.0-beta.10", "nightly", "beta"],
+    ["1.2.0", "alpha", "stable"],
+    ["1.2.0", "nightly", "stable"],
+    ["1.2.0-beta.10", "stable", "stable"],
+    ["1.2.0", "beta", "beta"],
+  ])("版本 %s 的保存通道 %s 仅请求 %s", async (version, channel, expected) => {
+    mocks.version = version;
+    mocks.channel = channel;
+    const service = await import("./updater");
+    service.initUpdater();
+    service.openDownloadPage();
+    expect(mocks.open).toHaveBeenLastCalledWith("https://github.com/44958891/SPlayer-Neo/releases");
+    service.checkForUpdates(true);
+    await flushPromises();
+    const updater = (await import("electron-updater")).default.autoUpdater;
+    expect(service.getUpdateState().channel).toBe(expected);
+    expect(updater.channel).toBe(expected === "stable" ? "latest" : "beta");
+    expect(updater.allowPrerelease).toBe(expected === "beta");
+    expect(updater.allowDowngrade).toBe(false);
+    expect(mocks.feed.mock.calls).toEqual([
+      [{ provider: "github", owner: "44958891", repo: "SPlayer-Neo" }],
+    ]);
+    expect(mocks.check).toHaveBeenCalledOnce();
+    service.openDownloadPage();
+    expect(mocks.open).toHaveBeenLastCalledWith(
+      "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.3.0",
+    );
   });
 
   it("检查期间切换 A→B→A，旧结果不展示且只检查最后通道", async () => {
@@ -197,7 +230,7 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     await flushPromises();
     service.downloadUpdate();
     await flushPromises();
-    mocks.channel = "nightly";
+    mocks.channel = "beta";
     service.syncUpdateChannel();
     service.quitAndInstall();
     expect(mocks.install).not.toHaveBeenCalled();
@@ -206,7 +239,7 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
   });
 
   it("下载失败后手动检查刷新目标，自动检查不干扰错误状态", async () => {
-    mocks.download.mockRejectedValueOnce(new Error("old nightly removed"));
+    mocks.download.mockRejectedValueOnce(new Error("old release removed"));
     const service = await import("./updater");
     service.initUpdater();
     service.checkForUpdates(true);
@@ -310,5 +343,107 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     await flushPromises();
     expect(updater.listenerCount("error")).toBe(0);
     expect(mocks.check).toHaveBeenCalledOnce();
+  });
+});
+
+/** 正式版 1.2.0 发布场景：真实注入发布版本号，锁定失效通道回退、清单别名选择与旧 Beta 用户升级资格 */
+describe("正式版 1.2.0 通道清单", () => {
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { ...platformDescriptor, value: "win32" });
+    vi.resetModules();
+    vi.clearAllMocks();
+    Object.assign(mocks, {
+      channel: "stable",
+      version: "1.2.0",
+      autoCheck: true,
+      packaged: true,
+      dev: false,
+      mac: false,
+      portable: false,
+      appx: false,
+    });
+    mocks.check.mockReset().mockResolvedValue(available);
+    mocks.download.mockReset().mockResolvedValue([]);
+    mocks.install.mockReset();
+  });
+  afterEach(async () => {
+    try {
+      (await import("./updater")).disposeUpdater();
+    } finally {
+      Object.defineProperty(process, "platform", platformDescriptor);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["alpha", "stable"],
+    ["nightly", "stable"],
+    [undefined, "stable"],
+    ["beta", "beta"],
+  ])("正式版 1.2.0 下保存通道 %s 归一为 %s 并选中对应清单", async (channel, expected) => {
+    mocks.channel = channel as string;
+    const service = await import("./updater");
+    service.initUpdater();
+    service.checkForUpdates(true);
+    await flushPromises();
+    const updater = (await import("electron-updater")).default.autoUpdater;
+    expect(service.getUpdateState().channel).toBe(expected);
+    expect(updater.channel).toBe(expected === "stable" ? "latest" : "beta");
+    expect(updater.allowPrerelease).toBe(expected === "beta");
+    expect(updater.allowDowngrade).toBe(false);
+    expect(mocks.feed).toHaveBeenCalledWith({
+      provider: "github",
+      owner: "44958891",
+      repo: "SPlayer-Neo",
+    });
+    expect(mocks.check).toHaveBeenCalledOnce();
+  });
+
+  it("旧 Beta 用户 1.2.0-beta.10 经主线程清单别名获得 stable 1.2.0", async () => {
+    mocks.version = "1.2.0-beta.10";
+    mocks.channel = "beta";
+    mocks.check.mockResolvedValueOnce({
+      ...available,
+      updateInfo: { ...info, version: "1.2.0" },
+    });
+    const service = await import("./updater");
+    service.initUpdater();
+    service.checkForUpdates(true);
+    await flushPromises();
+    const updater = (await import("electron-updater")).default.autoUpdater;
+    expect(updater.channel).toBe("beta");
+    expect(updater.allowPrerelease).toBe(true);
+    expect(service.getUpdateState()).toMatchObject({
+      channel: "beta",
+      phase: "available",
+      meta: {
+        version: "1.2.0",
+        releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.2.0",
+      },
+    });
+  });
+
+  it("stable 1.2.0 高于 1.2.0-beta.10 的排序由真实 electron-updater 校验，此处锁定旧 Beta 客户端可收到正式版目标", async () => {
+    mocks.version = "1.2.0-beta.10";
+    mocks.channel = "stable";
+    mocks.check.mockResolvedValueOnce({
+      ...available,
+      updateInfo: { ...info, version: "1.2.0" },
+    });
+    const service = await import("./updater");
+    service.initUpdater();
+    service.checkForUpdates(true);
+    await flushPromises();
+    const updater = (await import("electron-updater")).default.autoUpdater;
+    expect(updater.channel).toBe("latest");
+    expect(updater.allowPrerelease).toBe(false);
+    expect(service.getUpdateState()).toMatchObject({
+      channel: "stable",
+      phase: "available",
+      meta: {
+        version: "1.2.0",
+        releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.2.0",
+      },
+    });
   });
 });

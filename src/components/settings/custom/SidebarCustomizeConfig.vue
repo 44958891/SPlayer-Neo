@@ -353,12 +353,13 @@ const handleReset = async (): Promise<void> => {
               @update:model-value="setGroupName(gi, $event)"
             />
             <SButton
+              v-tooltip="t('settings.sidebarCustomize.showName')"
               :type="group.showName ? 'primary' : 'default'"
               variant="tertiary"
               :size="26"
               :icon-size="14"
               round
-              :title="t('settings.sidebarCustomize.showName')"
+              :aria-label="t('settings.sidebarCustomize.showName')"
               @click="toggleShowName(gi)"
             >
               <template #icon>

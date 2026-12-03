@@ -44,8 +44,8 @@ const actualFallback = computed(() => (props.type === "artist" ? artistFallback 
       />
       <span
         v-if="showSource && item.source"
-        class="pointer-events-none absolute left-2 top-2 z-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-white"
-        :title="PLATFORM_NAME[item.source]"
+        v-tooltip="PLATFORM_NAME[item.source]"
+        class="absolute left-2 top-2 z-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-white"
         :aria-label="PLATFORM_NAME[item.source]"
       >
         {{ PLATFORM_SHORT_NAME[item.source] }}

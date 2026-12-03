@@ -24,6 +24,7 @@ import { formatFileSize } from "@/utils/format";
 import { buildLocalMatchIndex, findLocalMatch, type LocalMatchIndex } from "@/utils/localMatch";
 import { useLibraryStore } from "@/stores/library";
 import QualityTag from "@/components/ui/QualityTag.vue";
+import { openMv } from "@/services/mvNavigation";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import * as player from "@/core/player";
@@ -381,6 +382,14 @@ const onTrackDblClick = (item: Track, index: number): void => {
   void player.playFrom(sortedItems.value, index, props.playbackContext);
 };
 
+/**
+ * 是否显示 MV 入口：已知标识直接播放，其余曲目点击后才按需匹配
+ * @param item - 曲目
+ * @returns 是否显示
+ */
+const hasMvEntry = (item: Track): boolean =>
+  Boolean(item.title.trim() || item.mvRef?.vid || item.mvVid);
+
 const emit = defineEmits<{
   scroll: [event: Event];
   reachBottom: [];
@@ -680,7 +689,7 @@ defineExpose({
                   :class="['shrink-0', isCompactList ? 'size-9 rounded-md' : 'size-12 rounded-lg']"
                 />
                 <div class="flex-1 min-w-0">
-                  <div class="flex items-baseline gap-1.5 min-w-0">
+                  <div class="flex items-center gap-1.5 min-w-0">
                     <span
                       :class="[
                         'font-medium truncate',
@@ -697,6 +706,20 @@ defineExpose({
                         playingId === item.id ? 'text-primary/60' : 'text-on-surface-variant/60'
                       "
                     />
+                    <button
+                      v-if="hasMvEntry(item)"
+                      type="button"
+                      :aria-label="t('mv.open')"
+                      class="inline-flex h-4.5 shrink-0 self-center cursor-pointer items-center justify-center rounded border border-solid border-current bg-transparent px-1 text-[10px] font-semibold leading-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                      :class="
+                        playingId === item.id
+                          ? 'text-primary/60 hover:text-primary'
+                          : 'text-on-surface-variant/60 hover:text-primary'
+                      "
+                      @click.stop="openMv(item)"
+                    >
+                      MV
+                    </button>
                     <span
                       v-if="item.comment && settings.preset.showSubtitle"
                       class="flex-1 min-w-0 text-base truncate"
@@ -716,8 +739,8 @@ defineExpose({
                   >
                     <span
                       v-if="localMatchOf(item)"
+                      v-tooltip="t('songList.localExists')"
                       class="inline-flex h-[18px] shrink-0 items-center rounded px-1 text-[10px] font-bold leading-none text-sky-500 ring-1 ring-inset ring-sky-500/35 dark:text-sky-300 dark:ring-sky-300/40"
-                      :title="t('songList.localExists')"
                     >
                       {{ t("songList.localExists") }}
                     </span>

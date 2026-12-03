@@ -1,12 +1,16 @@
-import { mount } from "@vue/test-utils";
+import { config, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { AudioQuality, Track, TrackDetail } from "@shared/types/player";
 import type { QualityProvenance } from "@shared/types/quality";
+import { vTooltip } from "@/directives/tooltip";
 import i18n from "@/i18n";
 import { useMediaStore } from "@/stores/media";
 import { qualityBadgeText, qualityLevelLabel, resolveQualityBadgeView } from "@/utils/qualityBadge";
 import QualityControl from "./QualityControl.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 vi.mock("@/services/lyric/loader", () => ({ watchLyricPreference: vi.fn() }));
 vi.mock("@/stores/settings", async () => {

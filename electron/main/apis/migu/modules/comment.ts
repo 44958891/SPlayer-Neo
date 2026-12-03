@@ -57,6 +57,7 @@ const toInt = (value: unknown, fallback: number, max: number): number => {
  * @param pageSize - 每页条数（对热评上游不生效，固定回 15 条窗口）
  * @param hotCommentStart - 热评偏移量（最新 tab 恒传 0）
  * @param commentId - 最新翻页游标：上页最后一条 commentId，首页传 "0"
+ * @param resourceType - 评论资源类型，歌曲=2（默认）；MV="D"（2026-12 实测 MV 专属身份）
  * @returns 完整 GET 地址
  */
 export const buildMgCommentUrl = (
@@ -64,24 +65,29 @@ export const buildMgCommentUrl = (
   pageSize: number,
   hotCommentStart: number,
   commentId: string,
+  resourceType: number | string = RESOURCE_TYPE_SONG,
 ): string =>
-  `${MG_COMMENT_URL}?resourceId=${encodeURIComponent(id)}&resourceType=${RESOURCE_TYPE_SONG}` +
+  `${MG_COMMENT_URL}?resourceId=${encodeURIComponent(id)}&resourceType=${resourceType}` +
   `&pageSize=${pageSize}&hotCommentStart=${hotCommentStart}` +
   `&platformType=${PLATFORM_TYPE_APP}&commentId=${encodeURIComponent(commentId)}` +
   `&queryType=${QUERY_TYPE_STACK}`;
 
 /**
- * 获取歌曲评论（统一 MusicCommentPage：list/total/page/limit/nextCursor?/hasMore）
+ * 按 stack 通道拉取统一评论分页（歌曲与 MV 共用，仅 resourceType 不同）
  *
  * 热评：游标 = 上页偏移 + 实际消费条数（上游窗口小于请求 limit 时按窗口步进，不跳条）；
  * hasMore 基于 cfgHotCount 判断，越过热评池后上游回空页终止。
  * 最新：游标 = 上页最后一条 commentId，满页才置 hasMore/nextCursor。
  * @param params - 评论参数
+ * @param resourceType - stack 接口的资源类型：歌曲=2；MV="D"
  * @returns 统一评论分页
  */
-export const comment = async (params: MgCommentParams = {}): Promise<MusicCommentPage> => {
+export const fetchMgCommentPage = async (
+  params: MgCommentParams,
+  resourceType: number | string,
+): Promise<MusicCommentPage> => {
   const id = (params.id ?? "").trim();
-  if (!id) throw new MiguRequestError("400", "comment requires song id");
+  if (!id) throw new MiguRequestError("400", "comment requires resource id");
   const tab = params.type === "hot" ? "hot" : "new";
   const limit = toInt(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
   const page = toInt(params.page, 1, Number.MAX_SAFE_INTEGER);
@@ -97,7 +103,7 @@ export const comment = async (params: MgCommentParams = {}): Promise<MusicCommen
       Number.isFinite(cursorOffset) && params.cursor !== undefined && params.cursor !== ""
         ? Math.max(0, cursorOffset)
         : (page - 1) * effectiveLimit;
-    const url = buildMgCommentUrl(id, limit, start, "0");
+    const url = buildMgCommentUrl(id, limit, start, "0", resourceType);
     raw = await mgRequest<MgCommentStackResponse>(url);
     if (raw.code !== "000000") throw new MiguRequestError(raw.code ?? "", raw.info ?? "unknown");
     const fetched = raw.data?.hotComments ?? [];
@@ -120,7 +126,13 @@ export const comment = async (params: MgCommentParams = {}): Promise<MusicCommen
   } else {
     // 最新：游标为上页最后一条 commentId，首页 0
     const cursorId = (params.cursor ?? "").trim();
-    const url = buildMgCommentUrl(id, limit, 0, /^\d+$/.test(cursorId) ? cursorId : "0");
+    const url = buildMgCommentUrl(
+      id,
+      limit,
+      0,
+      /^\d+$/.test(cursorId) ? cursorId : "0",
+      resourceType,
+    );
     raw = await mgRequest<MgCommentStackResponse>(url);
     if (raw.code !== "000000") throw new MiguRequestError(raw.code ?? "", raw.info ?? "unknown");
     const fetched = raw.data?.comments ?? [];
@@ -133,3 +145,10 @@ export const comment = async (params: MgCommentParams = {}): Promise<MusicCommen
   const result = normalizeMgCommentPage(raw, tab, page, effectiveLimit, nextCursor);
   return { ...result, hasMore };
 };
+
+/**
+ * 获取歌曲评论（统一 MusicCommentPage：list/total/page/limit/nextCursor?/hasMore）
+ * @param params - 评论参数
+ */
+export const comment = async (params: MgCommentParams = {}): Promise<MusicCommentPage> =>
+  fetchMgCommentPage(params, RESOURCE_TYPE_SONG);

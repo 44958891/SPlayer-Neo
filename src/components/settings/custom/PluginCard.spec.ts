@@ -1,10 +1,14 @@
-import { mount } from "@vue/test-utils";
+import { config, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
+import { vTooltip } from "@/directives/tooltip";
 import type { PluginInfo } from "@shared/types/plugin";
 import PluginCard from "./PluginCard.vue";
 import PluginCardBase from "./PluginCardBase.vue";
 vi.mock("@/utils/url", () => ({ isExternalUrl: () => false, openExternal: vi.fn() }));
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 const i18n = createI18n({
   legacy: false,

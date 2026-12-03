@@ -12,6 +12,8 @@ export interface KWSong {
   cover?: string;
   duration: number;
   formats?: string;
+  /** 关联 MV vid（mvpayinfo.vid 透传，"0"/缺失表示无 MV） */
+  mvVid?: string;
 }
 
 export interface KWAlbumItem {
@@ -82,6 +84,8 @@ export const kwSongToTrack = (song: KWSong): Track => {
     cover: song.cover,
     coverOriginal: song.cover,
     quality: kwFormatsToQuality(song.formats),
+    // mvpayinfo.vid 为搜索接口实测字段，主进程已过滤 "0"，有值才写 mvRef
+    ...(song.mvVid ? { mvRef: { source: "kuwo" as const, vid: song.mvVid } } : {}),
   };
 };
 

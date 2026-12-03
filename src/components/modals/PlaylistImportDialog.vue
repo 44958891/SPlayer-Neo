@@ -170,10 +170,11 @@ const close = (): void => {
                   : 'bg-on-surface-variant/40'
             "
           />
-          <span class="truncate text-on-surface-variant" :title="line.input">
+          <span v-tooltip="line.input" class="truncate text-on-surface-variant">
             {{ line.input.slice(0, 60) }}
           </span>
           <span
+            v-tooltip="line.message"
             class="ml-auto shrink-0 truncate max-w-50%"
             :class="
               line.status === 'failed'
@@ -182,7 +183,6 @@ const close = (): void => {
                   ? 'text-green-600'
                   : 'text-on-surface-variant/50'
             "
-            :title="line.message"
           >
             {{ line.message }}
           </span>

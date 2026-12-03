@@ -60,8 +60,8 @@ describe("更新配置入口", () => {
     expect(mocks[method]).toHaveBeenCalledOnce();
   });
 
-  it("非法通道不能写入配置", () => {
-    expect(() => mocks.handlers.get("config:set")!(null, "update.channel", "invalid")).toThrow(
+  it.each(["alpha", "nightly", "invalid"])("通道 %s 不能写入配置", (value) => {
+    expect(() => mocks.handlers.get("config:set")!(null, "update.channel", value)).toThrow(
       "无效的更新通道",
     );
     expect(mocks.set).not.toHaveBeenCalled();

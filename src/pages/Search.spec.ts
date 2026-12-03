@@ -1,10 +1,14 @@
 /* eslint-disable vue/one-component-per-file -- 测试替身桩组件集中声明在本文件内，属测试脚手架而非业务组件，不拆分文件 */
-import { flushPromises, mount } from "@vue/test-utils";
+import { config, flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, nextTick, reactive } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
+import { vTooltip } from "@/directives/tooltip";
 import zhCN from "@/i18n/locales/zh-CN.json";
 import SearchPage from "./Search.vue";
+
+// 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
+config.global.directives = { tooltip: vTooltip };
 
 const mocks = vi.hoisted(() => {
   const deferred = <T>() => {

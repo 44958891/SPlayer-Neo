@@ -31,6 +31,12 @@ export const getKgClientver = (): number =>
 /** 主搜索（带封面）：mobilecdn 的 /api/v3/search/song */
 export const KG_MOBILECDN_URL = "http://mobilecdn.kugou.com/api/v3/search/song";
 
+/** MV 搜索：mobilecdn 的 /api/v3/search/mv（2026-12 匿名实测可用，hash 即 MV 身份） */
+export const KG_MV_SEARCH_URL = "http://mobilecdn.kugou.com/api/v3/search/mv";
+
+/** MV 详情/取链：trackermv（key = md5(大写hash + "kugoumvcloud")，2026-12 匿名实测可用） */
+export const KG_MV_TRACKER_URL = "http://trackermv.kugou.com/interface/index";
+
 /** 兜底搜索：老 songsearch */
 export const KG_SEARCH_URL = "https://songsearch.kugou.com/song_search_v2";
 

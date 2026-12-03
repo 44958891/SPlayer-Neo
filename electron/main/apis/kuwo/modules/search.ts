@@ -91,6 +91,9 @@ export const normalizeKwSong = (raw: KWRawSong): KWSong => {
   const artist = decodeKwName(raw.artist ?? raw.ARTIST ?? "");
   const durationRaw = raw.duration ?? raw.DURATION ?? 0;
   const duration = Math.max(0, Number(durationRaw) || 0) * 1000;
+  // mvpayinfo.vid 为 "0" 表示无 MV（翻唱等），不得当作有效 vid 透传
+  const mvVid = raw.mvpayinfo?.vid?.trim();
+  const hasMv = !!mvVid && mvVid !== "0";
   return {
     id,
     name: decodeKwName(raw.name ?? raw.NAME ?? raw.songname ?? raw.SONGNAME ?? ""),
@@ -103,6 +106,7 @@ export const normalizeKwSong = (raw: KWRawSong): KWSong => {
       : fillKwCover(raw.web_albumpic_short, 300),
     duration,
     formats: raw.formats ?? raw.FORMATS ?? undefined,
+    ...(hasMv ? { mvVid } : {}),
   };
 };
 

@@ -72,6 +72,9 @@ import fm_trash from "./fm_trash";
 import scrobble from "./scrobble";
 import scrobble_v1 from "./scrobble_v1";
 
+// MV（详情/取链/搜索/评论，统一 mv_* 命名）
+import { mv_info, mv_url, mv_search, mv_comments } from "./mv";
+
 // 每日推荐 / 发现
 import recommend_songs from "./recommend_songs";
 import personalized from "./personalized";
@@ -167,6 +170,11 @@ export const modules: Record<string, NeteaseModule> = {
   fm_trash,
   scrobble,
   scrobble_v1,
+
+  mv_info,
+  mv_url,
+  mv_search,
+  mv_comments,
 
   recommend_songs,
   personalized,

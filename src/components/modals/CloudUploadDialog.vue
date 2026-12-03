@@ -86,8 +86,8 @@ const store = useCloudUploadStore();
                 />
               </div>
               <span
+                v-tooltip="item.status === 'error' ? item.error : undefined"
                 class="shrink-0 truncate text-xs text-on-surface-variant/60"
-                :title="item.status === 'error' ? item.error : undefined"
               >
                 <template v-if="item.status === 'error'">{{ item.error }}</template>
                 <template v-else-if="item.status === 'instant'">
@@ -109,10 +109,11 @@ const store = useCloudUploadStore();
           <div class="flex shrink-0 items-center gap-1">
             <SButton
               v-if="item.status === 'error'"
+              v-tooltip="t('cloud.upload.retry')"
               variant="ghost"
               circle
               size="small"
-              :title="t('cloud.upload.retry')"
+              :aria-label="t('cloud.upload.retry')"
               @click="store.retry(item.id)"
             >
               <template #icon>
@@ -121,10 +122,11 @@ const store = useCloudUploadStore();
             </SButton>
             <SButton
               v-if="['success', 'instant', 'error'].includes(item.status)"
+              v-tooltip="t('cloud.upload.remove')"
               variant="ghost"
               circle
               size="small"
-              :title="t('cloud.upload.remove')"
+              :aria-label="t('cloud.upload.remove')"
               @click="store.remove(item.id)"
             >
               <template #icon>

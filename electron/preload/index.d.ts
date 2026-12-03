@@ -14,6 +14,7 @@ import { PluginsApi } from "@shared/types/plugin";
 import { ApisApi } from "@shared/types/apis";
 import { LyricsApi } from "@shared/types/lyrics";
 import { DownloadApi } from "@shared/types/download";
+import { MvApi } from "@shared/types/mv";
 import { QualityProvenance, ResolvedAudioFile } from "@shared/types/quality";
 import {
   WindowApi,
@@ -94,6 +95,7 @@ declare global {
       opencc: OpenccApi;
       comments: CommentsApi;
       download: DownloadApi;
+      mv: MvApi;
       theme: {
         pickBackgroundImage: () => Promise<string | null>;
         clearBackgroundImages: () => Promise<void>;

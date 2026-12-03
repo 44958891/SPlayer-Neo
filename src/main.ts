@@ -13,12 +13,14 @@ import { initPlayer, playFiles, restoreLastTrack } from "./core/player";
 import { handleOrpheus } from "./services/orpheus";
 import { installHotkeyManager } from "./core/hotkey/manager";
 import { vRipple } from "./directives/ripple";
+import { vTooltip } from "./directives/tooltip";
 
 const pinia = createPinia();
 pinia.use(piniaPersistedstate);
 
 const app = createApp(App);
 app.directive("ripple", vRipple);
+app.directive("tooltip", vTooltip);
 app.use(pinia);
 app.use(router);
 app.use(i18n);

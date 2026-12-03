@@ -17,6 +17,7 @@ import { initGlobalHotkey } from "@main/services/globalHotkey";
 import { initDatabase, closeDatabase } from "@main/database";
 import { init as initSongCache } from "@main/services/songCache";
 import { init as initDownload } from "@main/services/downloadManager";
+import { init as initMvDownload } from "@main/services/mvDownloadManager";
 import { pluginRegistry } from "@main/plugins/registry";
 import {
   init as initPlaybackBridge,
@@ -125,6 +126,8 @@ export const initApp = (): void => {
     void initSongCache();
     // 启动下载服务
     void initDownload();
+    // 启动 MV 独立下载服务
+    void initMvDownload();
     initMedia();
     // 初始化 Last.fm 集成
     initLastfm();

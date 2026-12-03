@@ -14,6 +14,7 @@ import {
   type ResourceNavigationTarget,
 } from "@/utils/navigate";
 import { getValidArtists } from "@shared/utils/track";
+import { openMv } from "@/services/mvNavigation";
 
 const { t } = useI18n();
 
@@ -156,6 +157,18 @@ const isPlaybackSourceLinkable = computed(() =>
   playbackSourceTarget.value ? canNavigateToResource(playbackSourceTarget.value) : false,
 );
 
+/** 当前曲是否显示 MV 入口：本地或异平台歌曲点击后才匹配 QQ 同曲 */
+const hasMv = computed(() => {
+  const track = displayTrack.value;
+  return Boolean(track && (track.title.trim() || track.mvVid));
+});
+
+/** 打开当前曲 MV 并收起全屏播放器（由 MV 会话接管快照） */
+const openTrackMv = (): void => {
+  const track = displayTrack.value;
+  if (track) void openMv(track);
+};
+
 const alignItems = computed(() => {
   if (props.align === "left") return "items-start";
   if (props.align === "right") return "items-end";
@@ -191,6 +204,15 @@ const alignItems = computed(() => {
         @click="sourceInfoOpen = true"
       >
         {{ sourceLabel }}
+      </button>
+      <button
+        v-if="hasMv"
+        type="button"
+        :aria-label="t('mv.open')"
+        class="inline-flex h-[22px] cursor-pointer items-center justify-center rounded-md border border-solid border-cover/30 bg-transparent px-1.5 text-[1em] text-inherit font-inherit leading-none transition-colors hover:border-cover/60 focus-visible:outline focus-visible:outline-2"
+        @click="openTrackMv"
+      >
+        MV
       </button>
       <span
         class="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-md border border-solid border-cover/30 px-1.5 text-[1em] leading-none transition-colors hover:border-cover/60"

@@ -43,9 +43,10 @@ const clear = () => emit("update:modelValue", "");
           <div class="truncate text-xs text-on-surface-variant/60">{{ modelValue }}</div>
         </div>
         <SButton
+          v-tooltip="t('settings.localLyricRepoDir.clear')"
           variant="ghost"
           size="small"
-          :title="t('settings.localLyricRepoDir.clear')"
+          :aria-label="t('settings.localLyricRepoDir.clear')"
           @click="clear"
         >
           <template #icon><IconLucideTrash2 /></template>

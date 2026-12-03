@@ -52,6 +52,8 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "register_anonimous",
   "song_url",
   "song_download_url",
+  "mv_url",
+  "mv_comments",
   "scrobble",
   "scrobble_v1",
   "like",

@@ -135,12 +135,13 @@ const onMoreMenuSelect = (key: string): void => {
     <!-- 私人 FM 模式调整 -->
     <SButton
       v-if="status.fmMode"
+      v-tooltip="t('player.fm.modeTooltip')"
       :type="buttonType"
       :variant="fmModeOpen ? 'tertiary' : 'ghost'"
       circle
       size="large"
       :class="fmModeOpen ? undefined : mutedClass"
-      :title="t('player.fm.modeTooltip')"
+      :aria-label="t('player.fm.modeTooltip')"
       @click="fmModeOpen = true"
     >
       <template #icon><IconLucideRadio /></template>

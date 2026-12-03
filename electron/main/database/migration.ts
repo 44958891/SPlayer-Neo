@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 /** 当前 schema 版本 */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 12;
 
 type TableInfoRow = { name: string };
 
@@ -9,6 +9,14 @@ type TableInfoRow = { name: string };
 const hasColumn = (d: Database.Database, table: string, column: string): boolean => {
   const rows = d.prepare(`PRAGMA table_info(${table})`).all() as TableInfoRow[];
   return rows.some((r) => r.name === column);
+};
+
+/** 判断表是否存在 */
+const tableExists = (d: Database.Database, table: string): boolean => {
+  const row = d
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table) as { name: string } | undefined;
+  return row !== undefined;
 };
 
 /** 执行数据库迁移 */
@@ -130,6 +138,71 @@ export const migrate = (d: Database.Database): void => {
       `);
     })();
     v = 10;
+  }
+
+  // v10 → v11: MV 本地收藏表，vid 引用 QQ 音乐 MV（来源固定 qqmusic，不落列），仅存展示元数据
+  if (v < 11) {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS mv_favorites (
+        vid TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        artists TEXT NOT NULL DEFAULT '[]',
+        cover TEXT,
+        description TEXT,
+        duration_ms INTEGER,
+        publish_time INTEGER,
+        play_count INTEGER,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    // 旧形态表补旧索引；fresh 库已是 (source, vid) 复合形态，不得挂旧定义索引
+    if (!hasColumn(d, "mv_favorites", "source")) {
+      d.exec(`
+        CREATE INDEX IF NOT EXISTS idx_mv_favorites_created
+          ON mv_favorites(created_at DESC, vid);
+      `);
+    }
+    v = 11;
+  }
+
+  // v11 → v12: MV 收藏主键升级为 (source, vid) 复合键，同 ID 可跨平台并存；
+  // v11 及之前来源固定 qqmusic，旧收藏原样带回并保留全部 metadata 与 created_at
+  if (v < 12) {
+    // 仅旧形态表需要搬运；fresh 库由建表语句直接落复合主键，source 列已存在则跳过
+    if (tableExists(d, "mv_favorites") && !hasColumn(d, "mv_favorites", "source")) {
+      d.transaction(() => {
+        d.exec("ALTER TABLE mv_favorites RENAME TO mv_favorites_v11");
+        d.exec(`
+          CREATE TABLE mv_favorites (
+            source TEXT NOT NULL,
+            vid TEXT NOT NULL,
+            title TEXT NOT NULL,
+            artists TEXT NOT NULL DEFAULT '[]',
+            cover TEXT,
+            description TEXT,
+            duration_ms INTEGER,
+            publish_time INTEGER,
+            play_count INTEGER,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (source, vid)
+          );
+        `);
+        // 全量回填：旧库来源必为 qqmusic，metadata 与 created_at 逐列原样保留
+        d.exec(`
+          INSERT INTO mv_favorites (source, vid, title, artists, cover, description, duration_ms, publish_time, play_count, created_at)
+          SELECT 'qqmusic', vid, title, artists, cover, description, duration_ms, publish_time, play_count, created_at
+          FROM mv_favorites_v11;
+        `);
+        // 旧表连同其上的旧索引一并删除，避免同名索引冲突
+        d.exec("DROP TABLE mv_favorites_v11");
+        // source 列已就绪后才建索引
+        d.exec(`
+          CREATE INDEX IF NOT EXISTS idx_mv_favorites_created
+            ON mv_favorites(created_at DESC, source, vid);
+        `);
+      })();
+    }
+    v = 12;
   }
 
   // 版本无关部分

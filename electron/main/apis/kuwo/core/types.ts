@@ -40,6 +40,8 @@ export interface KWRawSong {
   ARTISTID?: string;
   DC_TARGETID?: string;
   MINFO?: string;
+  /** 关联 MV 信息（vid 为 MV 数字 id，无 MV 时为 "0"；2026-12 实测） */
+  mvpayinfo?: { vid?: string; play?: string; download?: string };
 }
 
 /** 归一化歌曲 */
@@ -54,6 +56,8 @@ export interface KWSong {
   duration: number;
   /** 原始 FORMATS 描述（渲染端推导可用最高音质） */
   formats?: string;
+  /** 关联 MV vid（mvpayinfo.vid 原样透传，无 MV 或 "0" 时缺省） */
+  mvVid?: string;
 }
 
 /** 专辑条目（搜索结果） */

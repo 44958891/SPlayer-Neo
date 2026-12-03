@@ -85,9 +85,9 @@ const handleChange = (val: string) => {
           <SelectItem
             v-for="opt in options"
             :key="String(opt.value)"
+            v-tooltip="opt.label"
             :value="String(opt.value)"
             :disabled="opt.disabled"
-            :title="opt.label"
             :style="opt.style"
             class="relative flex items-center h-8.5 px-3 pr-8 text-sm rounded-md cursor-pointer outline-none focus-visible:outline-none transition-[background-color,color] duration-200 data-[highlighted]:bg-on-surface/8 data-[disabled]:opacity-45 data-[disabled]:cursor-not-allowed"
             :class="opt.value === modelValue ? 'text-primary' : 'text-on-surface'"

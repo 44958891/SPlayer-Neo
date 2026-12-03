@@ -229,11 +229,12 @@ const handleSave = async (): Promise<void> => {
           <div class="flex items-center gap-3">
             <div class="min-w-0 flex-1 text-base">{{ target.label }}</div>
             <SButton
+              v-tooltip="t('settings.fontConfig.resetRow')"
               variant="ghost"
               circle
               size="small"
               :disabled="!draft[target.key]"
-              :title="t('settings.fontConfig.resetRow')"
+              :aria-label="t('settings.fontConfig.resetRow')"
               @click="handleResetField(target.key)"
             >
               <template #icon><IconLucideRotateCcw /></template>

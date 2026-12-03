@@ -62,11 +62,12 @@ const setOpen = (value: boolean): void => emit("update:open", value);
           <STag size="small" round type="default" variant="soft">v{{ info.manifest.version }}</STag>
           <SButton
             v-if="isExternalUrl(info.manifest.homepage)"
+            v-tooltip="info.manifest.homepage"
             class="ml-auto"
             circle
             size="tiny"
             variant="text"
-            :title="info.manifest.homepage"
+            :aria-label="info.manifest.homepage"
             @click="openExternal(info.manifest.homepage)"
           >
             <template #icon><IconLucideExternalLink /></template>
