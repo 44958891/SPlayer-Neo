@@ -223,8 +223,8 @@ export const useLibraryStore = defineStore("library", () => {
   const deleteTracks = async (paths: string[]): Promise<{ deleted: number; failed: number }> => {
     const res = await window.api.library.deleteTracks(paths);
     if (res.success) {
-      // 找出被删歌曲的 id，用于裁喜欢
-      const pathSet = new Set(paths);
+      // 只移除主进程确认删除成功的路径，失败项保留列表与喜欢状态
+      const pathSet = new Set(res.data?.deletedPaths ?? []);
       const deletedIds = new Set(
         tracks.value.filter((t) => t.path && pathSet.has(t.path)).map((t) => t.id),
       );

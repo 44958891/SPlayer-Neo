@@ -17,11 +17,13 @@ import {
 import { provenanceFromPlugin, validateQualityProvenance } from "@shared/utils/qualityProvenance";
 import { createPlaybackSourceInfo } from "@shared/utils/playbackSource";
 import { qualityDeclarationMeets } from "@shared/utils/downloadQuality";
+import { getPlaybackQualityPreference } from "@shared/utils/playbackQualityPreferences";
 import { qualityMeets, qualityRank, type QualityLevel } from "@/utils/quality";
 import { streamingSourceForTrack } from "@shared/utils/streamingSource";
 import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
 import { useUserStore } from "@/stores/user";
+import { findLocalPlaybackTrack } from "@/services/localPlayback";
 import { resolveNeteaseUrl } from "@/apis/song/netease";
 import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
 import { resolveKugouUrl } from "@/apis/song/kugou";
@@ -79,8 +81,21 @@ export interface ResolveTrackSourceOptions {
   skipPluginIds?: readonly string[];
   /** 是否跳过官方在线接口，直接进入插件兜底 */
   skipOfficialOnline?: boolean;
-  /** 用户保存的具体平台音质选择标识；缺省回读设置，未保存时保持通用档位请求 */
+  /** 用户保存的具体平台音质选择标识；显式传参优先于每平台保存的偏好，且严格限制在歌曲平台 */
   qualitySelection?: string;
+  /** 跳过本地音乐库匹配；手动切档或本地文件读取失败后的回退解析使用 */
+  skipLocalMatch?: boolean;
+  /**
+   * 只查询本地音乐库（预载专用）：本地未命中即静默放弃，
+   * 不消耗下载查询、质量阻断、官方与插件请求；独立插件曲目同样直接放弃
+   */
+  onlyLocalMatch?: boolean;
+  /**
+   * 是否继续本次解析（renderer 内联回调，不随 IPC 传递）
+   * 开始时与本地匹配等待返回后各判断一次；返回 false 时静默放弃解析
+   * （不报错、不触达插件），用于用户已切歌的竞态收敛
+   */
+  shouldContinue?: () => boolean;
   /** 是否静默解析 */
   silent?: boolean;
   /**
@@ -92,11 +107,12 @@ export interface ResolveTrackSourceOptions {
 }
 
 /**
- * 解析当前曲目的具体音质选择（仅显式提供或设置里保存过时生效）
- * @param track - 要解析的 track，选择按其平台约束解析
- * @param songLevel - 历史全局音质等级，用于跨平台时按音质意图映射
- * @param selection - 调用方显式传入或设置保存的选择标识
- * @returns 该平台的目标选项；QQ 空间目标按独立档位请求，其余通用请求沿用旧行为
+ * 解析当前曲目的具体音质选择（仅显式提供或当前平台偏好保存过时生效）
+ * @param track - 要解析的 track，选择严格限制在其自身平台
+ * @param songLevel - 当前平台保存的音质等级偏好
+ * @param selection - 调用方显式传入或当前平台保存的选择标识
+ * @returns 该平台的目标选项；其他平台的选择不再跨平台映射旧意图，
+ *          QQ 空间目标按独立档位请求，其余通用请求沿用旧行为
  */
 const resolveSelectionOption = (
   track: Track,
@@ -105,7 +121,9 @@ const resolveSelectionOption = (
 ): PlatformQualityOption | undefined => {
   if (!isOnlinePlatform(track.source)) return undefined;
   if (!selection && !(track.source === "qqmusic" && songLevel === "sky")) return undefined;
-  return resolvePlatformQuality(track.source, songLevel, selection);
+  // 具体选择严格限制在歌曲平台内解析：历史别名仅限原平台，退休选择显式无解
+  if (selection) return findPlatformQuality(selection, track.source);
+  return resolvePlatformQuality(track.source, songLevel);
 };
 
 /**
@@ -909,6 +927,11 @@ export interface ResolvedTrackSource {
   fromCache: boolean;
   provider: "local" | "download" | "cache" | "streaming" | "official" | "plugin" | "trial";
   pluginId?: string;
+  /**
+   * 本地匹配命中的曲目（仅 renderer 内部随结果传递，不跨进程）
+   * 携带 CUE 分轨等元数据供播放流程读取；在线曲目本体保持不变
+   */
+  localTrack?: Track;
   /** 解析确认的实际音质档位；本地 / 缓存命中等未知场景缺省 */
   level?: QualityLevel;
   /** 本次音源的档位来源证据；旧路径查询或未知场景缺省 */
@@ -947,6 +970,8 @@ const resolveTrackSourceInternal = async (
   track: Track,
   options: ResolveTrackSourceOptions = {},
 ): Promise<ResolvedTrackSource | null> => {
+  // 开始即校验：用户已切歌时静默放弃，避免消耗旧曲的取链请求
+  if (options.shouldContinue?.() === false) return null;
   // 本地文件
   if (track.source === "local") {
     const localPath = track.cueAudioPath ?? track.path;
@@ -954,14 +979,18 @@ const resolveTrackSourceInternal = async (
     return localPath ? { source: localPath, fromCache: false, provider: "local" } : null;
   }
   const settings = useSettingsStore();
-  const songLevel = settings.player.songLevel;
-  // 具体音质选择仅在显式传入或设置保存过时生效；通用请求保持旧默认行为
-  const selectionId = options.qualitySelection ?? settings.player.songQualitySelection;
+  // 每平台独立的音质偏好：非平台来源与未单独设置的平台缺省 HQ，不再读全局档位套所有平台
+  const preference = getPlaybackQualityPreference(settings.player, track.source);
+  const songLevel = preference.level;
+  // 具体音质选择仅在显式传入或当前平台保存过时生效；显式传参优先级最高
+  const selectionId = options.qualitySelection ?? preference.selection;
   const selectionOption = resolveSelectionOption(track, songLevel, selectionId);
   const targetLevel = selectionOption?.level ?? songLevel;
-  // 跨平台映射后仍按具体选项分缓存，增强与空间档不能共用 sky 桶
+  // 平台内映射后仍按具体选项分缓存，增强与空间档不能共用 sky 桶
   const concreteSelectionId = selectionOption?.id;
   if (track.source === "plugin") {
+    // 预载只查本地：独立插件曲目直接放弃，不发起插件调用
+    if (options.onlyLocalMatch) return null;
     const resolved = await resolveByPlugin(track, songLevel, options.skipPluginIds);
     if (!resolved.ok) {
       reportLoadError(resolved.errorCode, options);
@@ -976,6 +1005,32 @@ const resolveTrackSourceInternal = async (
       qualityProvenance: resolved.qualityProvenance,
     };
   }
+  // 在线平台优先匹配本地音乐库已有文件：命中即直接采用，不受目标质量限制，
+  // 也不带选择标识、来源证据与缓存入口；读取失败按无本地文件继续在线解析
+  if (isOnlinePlatform(track.source) && !options.skipLocalMatch) {
+    try {
+      const local = await findLocalPlaybackTrack(track);
+      // 本地匹配等待期间用户已切歌：静默放弃，不再继续在线与插件解析
+      if (options.shouldContinue?.() === false) return null;
+      if (local) {
+        // 库侧正常提供路径；编译期无法证明非空，缺路径时按未命中继续在线解析
+        const localPath = local.cueAudioPath ?? local.path;
+        if (localPath) {
+          return {
+            source: localPath,
+            fromCache: false,
+            provider: "local",
+            localTrack: local,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn("[audio-source] local track match failed:", err);
+    }
+  }
+  // 预载只查本地：未命中即静默放弃，后续下载查询与在线取链都不进行
+  if (options.onlyLocalMatch) return null;
+  // 下载查询排在本地匹配之后；provider download 不做音质校验，不携带具体选择标识
   if (!options.skipDownloaded) {
     try {
       const identity: DownloadTrackIdentity = {
@@ -995,7 +1050,6 @@ const resolveTrackSourceInternal = async (
             fromCache: false,
             provider: "download",
             qualityProvenance: file.qualityProvenance,
-            qualitySelection: concreteSelectionId,
           };
         }
       } else {
@@ -1006,7 +1060,6 @@ const resolveTrackSourceInternal = async (
             source: downloaded,
             fromCache: false,
             provider: "download",
-            qualitySelection: concreteSelectionId,
           };
       }
     } catch (err) {

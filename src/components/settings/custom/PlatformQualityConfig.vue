@@ -7,6 +7,7 @@ import QualityIcon from "@/components/ui/QualityIcon.vue";
 import {
   PLATFORM_QUALITY_OPTIONS,
   findPlatformQuality,
+  getPlaybackQualityPreference,
   resolvePlatformQuality,
 } from "@/utils/platformQuality";
 
@@ -17,22 +18,20 @@ const media = useMediaStore();
 const settings = useSettingsStore();
 
 /**
- * 编辑面板查看的平台（仅切换目录文案用，不按平台分别保存）；
- * 优先正在播放歌曲的平台，缺省网易（目录最全）
+ * 编辑面板查看的平台：优先正在播放歌曲的平台，缺省网易（目录最全）。
+ * 播放偏好按该平台独立读写（qualityByPlatform[platform]），下载目标仍是
+ * 原有全局单份配置，两套互不影响
  */
 const viewingPlatform = ref<Platform>(
   isPlatform(media.track?.source) ? media.track.source : "netease",
 );
 
-/** 当前模式保存的默认目标映射到该平台的等价选项（单对：通用档位 + 具体选择） */
+/** 当前模式在该平台保存的目标映射为目录选项（播放读独立偏好，下载读全局配置） */
 const currentOption = computed(() => {
   const platform = viewingPlatform.value;
   if (props.mode === "playback") {
-    return resolvePlatformQuality(
-      platform,
-      settings.player.songLevel,
-      settings.player.songQualitySelection,
-    );
+    const preference = getPlaybackQualityPreference(settings.player, platform);
+    return resolvePlatformQuality(platform, preference.level, preference.selection);
   }
   const download = settings.system.download;
   return resolvePlatformQuality(platform, download.quality, download.qualitySelection);
@@ -54,13 +53,20 @@ const platformOptions = ALL_PLATFORMS.map((platform) => ({
   label: PLATFORM_NAME[platform],
 }));
 
-/** 选择目录项：写回单对默认值（播放走本地 store，下载走 setSystem IPC，顺序写入） */
+/** 底部提示：播放为各平台独立保存，下载保持原有全局默认说明 */
+const hintKey = computed(() =>
+  props.mode === "playback" ? "quality.selection.perPlatformHint" : "quality.selection.defaultHint",
+);
+
+/** 选择目录项：播放只写当前平台的独立偏好；下载走 setSystem IPC（顺序写入，配置不变） */
 const onSelect = async (value: string | number | boolean): Promise<void> => {
   const option = findPlatformQuality(String(value), viewingPlatform.value);
   if (!option) return;
   if (props.mode === "playback") {
-    settings.player.songLevel = option.level;
-    settings.player.songQualitySelection = option.id;
+    (settings.player.qualityByPlatform ??= {})[viewingPlatform.value] = {
+      level: option.level,
+      selection: option.id,
+    };
     return;
   }
   await settings.setSystem("download.quality", option.level);
@@ -98,7 +104,7 @@ const onSelect = async (value: string | number | boolean): Promise<void> => {
       />
     </div>
     <div class="text-xs leading-snug text-on-surface-variant/60">
-      {{ t("quality.selection.defaultHint") }}
+      {{ t(hintKey) }}
     </div>
   </div>
 </template>

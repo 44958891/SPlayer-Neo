@@ -12,17 +12,16 @@ const mocks = vi.hoisted(() => ({
   pluginProbeUrl: vi.fn(),
   pluginsHealth: vi.fn(),
   pluginsHealthReport: vi.fn(),
-  songLevel: "hq" as string,
-  songQualitySelection: undefined as string | undefined,
+  findLocalPlaybackTrack: vi.fn(),
+  // 每平台独立偏好走 getter 动态读 mocks，测试内改某平台档位即时生效
+  qualityByPlatform: {} as Record<string, { level: string; selection?: string } | undefined>,
   pluginsList: [] as unknown[],
   lookup: vi.fn(),
   cacheLookup: vi.fn(),
   settings: {
-    // songLevel 走 getter 动态读 mocks.songLevel，测试内改档位即时生效
     get player() {
       return {
-        songLevel: mocks.songLevel,
-        songQualitySelection: mocks.songQualitySelection,
+        qualityByPlatform: mocks.qualityByPlatform,
         allowTrialPlay: false,
       };
     },
@@ -34,6 +33,9 @@ vi.mock("@/stores/settings", () => ({
 }));
 vi.mock("@/stores/plugins", () => ({ usePluginsStore: () => ({ list: mocks.pluginsList }) }));
 vi.mock("@/stores/user", () => ({ useUserStore: () => ({ isLoggedIn: false }) }));
+vi.mock("@/services/localPlayback", () => ({
+  findLocalPlaybackTrack: mocks.findLocalPlaybackTrack,
+}));
 vi.mock("@/apis/song/netease", () => ({ resolveNeteaseUrl: mocks.netease }));
 vi.mock("@/apis/song/qqmusic", () => ({ resolveQQMusicUrl: mocks.qqmusic }));
 vi.mock("@/apis/song/kugou", () => ({ resolveKugouUrl: mocks.kugou }));
@@ -58,8 +60,8 @@ const KG_PLUGIN = {
 describe("官方降档时优先插件", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.pluginsList = [];
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
@@ -86,7 +88,7 @@ describe("官方降档时优先插件", () => {
   });
 
   it("官方静默降档、插件承诺更高档位时改用插件", async () => {
-    mocks.songLevel = "jymaster";
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
     mocks.pluginsList = [WY_PLUGIN];
     mocks.netease.mockResolvedValueOnce({
       available: true,
@@ -108,7 +110,7 @@ describe("官方降档时优先插件", () => {
   });
 
   it("插件档位不及官方降档结果时保留官方直链", async () => {
-    mocks.songLevel = "jymaster";
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
     mocks.pluginsList = [WY_PLUGIN];
     mocks.netease.mockResolvedValueOnce({
       available: true,
@@ -130,7 +132,7 @@ describe("官方降档时优先插件", () => {
   });
 
   it("QQ 官方最高仅 hi-res，母带请求走插件", async () => {
-    mocks.songLevel = "jymaster";
+    mocks.qualityByPlatform = { qqmusic: { level: "jymaster" } };
     mocks.pluginsList = [
       {
         manifest: { id: "plugin-tx" },
@@ -160,7 +162,8 @@ describe("官方降档时优先插件", () => {
 describe("优先播放下载文件", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
     Object.assign(window, {
@@ -240,8 +243,8 @@ describe("优先播放下载文件", () => {
 describe("音源解析失败原因", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.pluginsList = [];
   });
   it.each(["netease", "qqmusic", "kugou"] as const)(
@@ -274,8 +277,8 @@ describe("音源解析失败原因", () => {
 describe("插件取链来源证据", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
     (window as unknown as { api: unknown }).api = {
@@ -425,8 +428,8 @@ describe("插件取链来源证据", () => {
 describe("官方降档保留来源证据", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
     (window as unknown as { api: unknown }).api = {
@@ -534,8 +537,8 @@ describe("官方降档保留来源证据", () => {
 describe("本地文件查询来源信息", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.cacheLookup.mockReset().mockResolvedValue(null);
     mocks.pluginsList = [];
@@ -671,8 +674,8 @@ describe("具体平台音质选择", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.cacheLookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
@@ -834,7 +837,7 @@ describe("具体平台音质选择", () => {
   );
 
   it("QQ 无选择 sky 请求映射具体全景声档，仅走插件不走官方旧通道", async () => {
-    mocks.songLevel = "sky";
+    mocks.qualityByPlatform = { qqmusic: { level: "sky" } };
     mocks.pluginsList = [TX_PLUGIN];
     mocks.pluginResolveUrl.mockResolvedValueOnce({ url: "https://p/atmos.flac", quality: "sky" });
     const res = await resolveTrackSource(QQ_TRACK, { silent: true });
@@ -849,7 +852,7 @@ describe("具体平台音质选择", () => {
   });
 
   it("QQ 无选择请求环绕声档时拒绝，不隐式降用其他品牌档", async () => {
-    mocks.songLevel = "jyeffect";
+    mocks.qualityByPlatform = { qqmusic: { level: "jyeffect" } };
     const onError = vi.fn();
     const result = await resolveTrackSource(QQ_TRACK, { silent: true, onError });
     expect(result).toBeNull();
@@ -875,7 +878,7 @@ describe("具体平台音质选择", () => {
   });
 
   it("设置保存的具体选择作为默认请求目标", async () => {
-    mocks.songQualitySelection = "qqmusic:qq-spatial-2.0";
+    mocks.qualityByPlatform = { qqmusic: { level: "hq", selection: "qqmusic:qq-spatial-2.0" } };
     mocks.pluginsList = [TX_PLUGIN];
     mocks.pluginResolveUrl.mockResolvedValueOnce({ url: "https://p/atmos.flac", quality: "sky" });
     const res = await resolveTrackSource(QQ_TRACK, { silent: true });
@@ -950,7 +953,7 @@ describe("具体平台音质选择", () => {
     expect(res?.qualitySelection).toBe("qqmusic:qq-spatial");
   });
 
-  it("下载命中携带请求的具体选择标识", async () => {
+  it("下载命中不携带具体选择标识，provider download 不做音质校验", async () => {
     const lookupInfo = vi.fn().mockResolvedValue({ path: "C:/downloads/song.flac" });
     (window as unknown as { api: unknown }).api = {
       download: { lookupInfo },
@@ -961,7 +964,7 @@ describe("具体平台音质选择", () => {
       qualitySelection: "qqmusic:qq-spatial-2.0",
     });
     expect(res?.provider).toBe("download");
-    expect(res?.qualitySelection).toBe("qqmusic:qq-spatial-2.0");
+    expect(res?.qualitySelection).toBeUndefined();
   });
 });
 
@@ -982,8 +985,8 @@ describe("显式选择的已知降档防护", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
     (window as unknown as { api: unknown }).api = {
@@ -1171,8 +1174,8 @@ describe("音质声明择优", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.pluginsList = [];
     mocks.lookup.mockReset().mockResolvedValue(null);
     mocks.settings.system.cache.songCache.enabled = false;
@@ -1291,7 +1294,6 @@ describe("音质声明择优", () => {
   });
 
   it("通用目标不按声明择优：同档位保持注册顺序，探针通过即取首者", async () => {
-    mocks.songLevel = "hq";
     mocks.pluginsList = [wyPlugin("wy-a"), wyPlugin("wy-b")];
     dispatchResolve({
       "wy-a": { url: "https://p/a.flac", quality: "hq" },
@@ -1348,8 +1350,8 @@ describe("插件能力预过滤", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.pluginsList = [];
     mocks.lookup.mockReset().mockResolvedValue(null);
     (window as unknown as { api: unknown }).api = {
@@ -1413,8 +1415,7 @@ describe("插件能力预过滤", () => {
   });
 
   it("通用请求不做能力过滤，声明不全的插件照常尝试", async () => {
-    mocks.songLevel = "hq";
-    mocks.pluginsList = [txPluginWith("levels-only", { qualities: ["hq"] })];
+    mocks.pluginsList = [txPluginWith("levels-only", { qualities: ["hq" as const] })];
     mocks.pluginResolveUrl.mockResolvedValueOnce({ url: "https://p/hq.mp3", quality: "hq" });
     const res = await resolveByPluginBest(QQ_TRACK, "hq");
     expect(res.ok).toBe(true);
@@ -1447,8 +1448,8 @@ describe("插件错误分类", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
     mocks.pluginsList = [];
     mocks.lookup.mockReset().mockResolvedValue(null);
     (window as unknown as { api: unknown }).api = {
@@ -1702,5 +1703,234 @@ describe("插件错误分类", () => {
     const onError = vi.fn();
     await resolveTrackSource(NETEASE_TRACK, { silent: true, onError });
     expect(onError).toHaveBeenCalledWith(ErrorCode.NETEASE_UNAVAILABLE);
+  });
+});
+
+describe("每平台独立音质偏好", () => {
+  /** 可用的咪咕 musicUrl 插件 */
+  const MG_PLUGIN = {
+    manifest: { id: "plugin-mg" },
+    enabled: true,
+    status: { state: "ready", sources: { mg: { actions: ["musicUrl"] } } },
+  };
+  const MIGU_TRACK: Track = {
+    id: "mg-1",
+    title: "test",
+    source: "migu",
+    artists: [],
+    duration: 1000,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
+    mocks.pluginsList = [];
+    mocks.lookup.mockReset().mockResolvedValue(null);
+    mocks.settings.system.cache.songCache.enabled = false;
+    (window as unknown as { api: unknown }).api = {
+      plugins: { resolveUrl: mocks.pluginResolveUrl },
+      download: { lookup: mocks.lookup },
+    };
+  });
+
+  it("网易母带偏好不影响咪咕：咪咕按自身缺省 HQ 实际请求", async () => {
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
+    mocks.netease.mockResolvedValueOnce({
+      available: true,
+      url: "https://n/master.flac",
+      isTrial: false,
+      level: "jymaster",
+    });
+    const wy = await resolveTrackSource(
+      { id: "1", title: "test", source: "netease", artists: [], duration: 1000 },
+      { silent: true },
+    );
+    expect(wy?.provider).toBe("official");
+    expect(mocks.netease.mock.calls[0]?.[1]).toBe("jymaster");
+    // 咪咕无自身偏好：缺省 HQ 取链，请求不带网易母带档也不带网易的选择
+    mocks.pluginsList = [MG_PLUGIN];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({ url: "https://p/mg.flac", quality: "hq" });
+    const mg = await resolveTrackSource(MIGU_TRACK, { silent: true });
+    expect(mocks.pluginResolveUrl.mock.calls[0]?.[0]).toMatchObject({
+      source: "mg",
+      quality: "hq",
+    });
+    expect(mocks.pluginResolveUrl.mock.calls[0]?.[0]).not.toHaveProperty("qualitySelection");
+    expect(mg?.provider).toBe("plugin");
+    expect(mg?.level).toBe("hq");
+  });
+
+  it("咪咕自身 hi-res 偏好按平台目录独立请求，与网易互不影响", async () => {
+    mocks.qualityByPlatform = { netease: { level: "jymaster" }, migu: { level: "hi-res" } };
+    mocks.pluginsList = [MG_PLUGIN];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({
+      url: "https://p/mg-hires.flac",
+      quality: "hi-res",
+    });
+    const res = await resolveTrackSource(MIGU_TRACK, { silent: true });
+    expect(mocks.pluginResolveUrl.mock.calls[0]?.[0]).toMatchObject({
+      source: "mg",
+      quality: "hi-res",
+    });
+    expect(res?.provider).toBe("plugin");
+    expect(res?.level).toBe("hi-res");
+    expect(mocks.netease).not.toHaveBeenCalled();
+  });
+});
+
+describe("本地库优先匹配", () => {
+  const NETEASE_TRACK: Track = {
+    id: "1",
+    title: "test",
+    source: "netease",
+    artists: [],
+    duration: 1000,
+  };
+  /** 本地库返回的低码率同名曲目 */
+  const LOCAL_TRACK: Track = {
+    id: "local-1",
+    title: "同名本地曲",
+    source: "local",
+    artists: [],
+    duration: 1000,
+    path: "C:/music/same-song.mp3",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.qualityByPlatform = {};
+    mocks.findLocalPlaybackTrack.mockReset().mockResolvedValue(null);
+    mocks.lookup.mockReset().mockResolvedValue(null);
+    mocks.cacheLookup.mockReset().mockResolvedValue(null);
+    mocks.settings.system.cache.songCache.enabled = false;
+    (window as unknown as { api: unknown }).api = {
+      plugins: { resolveUrl: mocks.pluginResolveUrl },
+      download: { lookup: mocks.lookup },
+      cache: { song: { lookup: mocks.cacheLookup } },
+    };
+  });
+
+  it("本地低码率文件命中时直接采用，零官方与插件请求并保留 localTrack 元数据", async () => {
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
+    mocks.findLocalPlaybackTrack.mockResolvedValueOnce(LOCAL_TRACK);
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true });
+    expect(res).toEqual({
+      source: "C:/music/same-song.mp3",
+      fromCache: false,
+      provider: "local",
+      localTrack: LOCAL_TRACK,
+      playbackSource: { provider: "local" },
+    });
+    expect(mocks.netease).not.toHaveBeenCalled();
+    expect(mocks.pluginResolveUrl).not.toHaveBeenCalled();
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(res?.cacheRequest).toBeUndefined();
+    expect(res?.qualitySelection).toBeUndefined();
+    expect(res?.qualityProvenance).toBeUndefined();
+  });
+
+  it("CUE 分轨命中时优先使用 cueAudioPath 并保留曲目元数据", async () => {
+    const cueTrack: Track = {
+      ...LOCAL_TRACK,
+      path: "C:/music/wrong-name.mp3",
+      cueAudioPath: "C:/music/full.flac",
+      cuePath: "C:/music/full.cue",
+      cueStartMs: 12_000,
+    };
+    mocks.findLocalPlaybackTrack.mockResolvedValueOnce(cueTrack);
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true });
+    expect(res?.source).toBe("C:/music/full.flac");
+    expect(res?.localTrack).toBe(cueTrack);
+  });
+
+  it("本地命中优先于已下载文件", async () => {
+    mocks.findLocalPlaybackTrack.mockResolvedValueOnce(LOCAL_TRACK);
+    mocks.lookup.mockResolvedValueOnce("C:/downloads/song.flac");
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true });
+    expect(res?.provider).toBe("local");
+    expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+
+  it("skipLocalMatch 强制走在线解析，不消费本地命中", async () => {
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
+    mocks.findLocalPlaybackTrack.mockResolvedValueOnce(LOCAL_TRACK);
+    mocks.netease.mockResolvedValueOnce({
+      available: false,
+      errorCode: ErrorCode.NETEASE_UNAVAILABLE,
+    });
+    mocks.pluginsList = [WY_PLUGIN];
+    mocks.pluginResolveUrl.mockResolvedValueOnce({
+      url: "https://p/master.flac",
+      quality: "jymaster",
+    });
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true, skipLocalMatch: true });
+    expect(res?.provider).toBe("plugin");
+    expect(res?.level).toBe("jymaster");
+    expect(res?.localTrack).toBeUndefined();
+    expect(mocks.netease).toHaveBeenCalledOnce();
+    expect(mocks.findLocalPlaybackTrack).not.toHaveBeenCalled();
+  });
+
+  it("本地匹配读取失败时继续在线解析", async () => {
+    mocks.findLocalPlaybackTrack.mockRejectedValueOnce(new Error("library closed"));
+    mocks.netease.mockResolvedValueOnce({
+      available: true,
+      url: "https://music/song",
+      isTrial: false,
+    });
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true });
+    expect(res?.provider).toBe("official");
+    expect(mocks.netease).toHaveBeenCalledOnce();
+  });
+
+  it("等待本地匹配期间已切歌则静默放弃，零官方与插件请求", async () => {
+    let resolveLocal: (track: Track | null) => void = () => {};
+    mocks.findLocalPlaybackTrack.mockReturnValueOnce(
+      new Promise<Track | null>((resolve) => {
+        resolveLocal = resolve;
+      }),
+    );
+    let shouldContinue = true;
+    const pending = resolveTrackSource(NETEASE_TRACK, {
+      silent: true,
+      shouldContinue: () => shouldContinue,
+    });
+    shouldContinue = false;
+    resolveLocal(LOCAL_TRACK);
+    expect(await pending).toBeNull();
+    expect(mocks.netease).not.toHaveBeenCalled();
+    expect(mocks.pluginResolveUrl).not.toHaveBeenCalled();
+  });
+
+  it("开始时 shouldContinue 为 false 即放弃，不查询本地库", async () => {
+    const res = await resolveTrackSource(NETEASE_TRACK, {
+      silent: true,
+      shouldContinue: () => false,
+    });
+    expect(res).toBeNull();
+    expect(mocks.findLocalPlaybackTrack).not.toHaveBeenCalled();
+    expect(mocks.netease).not.toHaveBeenCalled();
+    expect(mocks.pluginResolveUrl).not.toHaveBeenCalled();
+  });
+
+  it("onlyLocalMatch 本地未命中时返回 null 且零任何来源请求", async () => {
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true, onlyLocalMatch: true });
+    expect(res).toBeNull();
+    expect(mocks.findLocalPlaybackTrack).toHaveBeenCalledOnce();
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(mocks.netease).not.toHaveBeenCalled();
+    expect(mocks.pluginResolveUrl).not.toHaveBeenCalled();
+  });
+
+  it("onlyLocalMatch 本地命中即返回，零插件请求", async () => {
+    mocks.qualityByPlatform = { netease: { level: "jymaster" } };
+    mocks.findLocalPlaybackTrack.mockResolvedValueOnce(LOCAL_TRACK);
+    const res = await resolveTrackSource(NETEASE_TRACK, { silent: true, onlyLocalMatch: true });
+    expect(res?.provider).toBe("local");
+    expect(res?.localTrack).toBe(LOCAL_TRACK);
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(mocks.netease).not.toHaveBeenCalled();
+    expect(mocks.pluginResolveUrl).not.toHaveBeenCalled();
   });
 });

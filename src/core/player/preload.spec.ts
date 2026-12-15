@@ -16,8 +16,9 @@ const mocks = vi.hoisted(() => {
   return {
     track,
     transitionPreference: "standard" as "conservative" | "standard" | "eager",
-    songLevel: "hq" as import("@shared/types/quality").QualityLevel,
-    songQualitySelection: undefined as string | undefined,
+    // 各平台独立播放音质偏好；每条用例默认重置为空（全部平台读 HQ 缺省）
+    qualityByPlatform:
+      {} as import("@shared/utils/playbackQualityPreferences").PlaybackQualityPreferences,
     media,
     status: {
       currentTrack: { ...track, id: "old" },
@@ -58,8 +59,10 @@ vi.mock("@/stores/settings", () => ({
     player: {
       transitionMode: "crossfade",
       transitionPreference: mocks.transitionPreference,
-      songLevel: mocks.songLevel,
-      songQualitySelection: mocks.songQualitySelection,
+      // 走真实 helper getPlaybackQualityPreference，按曲目平台读独立 profile
+      get qualityByPlatform() {
+        return mocks.qualityByPlatform;
+      },
     },
   }),
 }));
@@ -134,8 +137,7 @@ describe("切歌消费真实预载", () => {
     vi.clearAllMocks();
     // 模块转换属于测试准备，避免首个用例超时后在下一用例继续消费异步回包
     await import("./index");
-    mocks.songLevel = "hq";
-    mocks.songQualitySelection = undefined;
+    mocks.qualityByPlatform = {};
     mocks.media.track = { ...mocks.track, id: "old" };
     mocks.media.detail = undefined;
     mocks.status.currentTrack = { ...mocks.track, id: "old" };
@@ -226,7 +228,7 @@ describe("切歌消费真实预载", () => {
   });
 
   it("换源耗尽时保留原加载错误，不替换为缺少插件", async () => {
-    mocks.songLevel = "lq";
+    mocks.qualityByPlatform = { netease: { level: "lq" } };
     mocks.resolve.mockResolvedValueOnce({
       source: "https://music/next",
       fromCache: false,
@@ -1123,8 +1125,9 @@ describe("播放档位校验与降档兜底", () => {
     );
   });
   it("普通播放母带取链失败后逐档请求，保留原目标并展示实际音质", async () => {
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "netease:jymaster";
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       if (options.qualitySelection === "netease:lossless")
         return Promise.resolve({
@@ -1153,12 +1156,14 @@ describe("播放档位校验与降档兜底", () => {
     );
     expect(toast.warning).toHaveBeenCalledOnce();
     expect(cacheScheduler.schedule).not.toHaveBeenCalled();
-    expect(mocks.songQualitySelection).toBe("netease:jymaster");
+    // 播放流程不回写平台偏好存档
+    expect(mocks.qualityByPlatform.netease?.selection).toBe("netease:jymaster");
   });
 
   it("手动切档失败不尝试低档，恢复先前播放来源", async () => {
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "netease:jymaster";
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
     mocks.status.currentSource = "https://music/previous";
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       options.onError("PLUGIN_QUALITY_UNSUPPORTED");
@@ -1173,8 +1178,9 @@ describe("播放档位校验与降档兜底", () => {
   });
 
   it("跨档重新尝试同一插件，权限失败插件仅在本次播放内跳过", async () => {
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "netease:jymaster";
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       if (!options.qualitySelection) {
         options.onPluginBlocked("denied", "PLUGIN_ACCESS_DENIED");
@@ -1196,8 +1202,9 @@ describe("播放档位校验与降档兜底", () => {
   });
 
   it("网络或设备失败不触发多档请求", async () => {
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "netease:jymaster";
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       options.onError("NETWORK_TIMEOUT");
       return Promise.resolve(null);
@@ -1209,8 +1216,9 @@ describe("播放档位校验与降档兜底", () => {
   });
 
   it("低档尝试过程中切歌会取消旧请求，不再加载旧歌", async () => {
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "netease:jymaster";
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
     let finish!: (value: unknown) => void;
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       if (!options.qualitySelection) {
@@ -1233,8 +1241,9 @@ describe("播放档位校验与降档兜底", () => {
   it("QQ 母带失败后可通过同一 IKUN 插件的 FLAC 播放", async () => {
     const track: Track = { ...mocks.track, source: "qqmusic" } as Track;
     mocks.status.currentTrack = track as typeof mocks.track;
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "qqmusic:master";
+    mocks.qualityByPlatform = {
+      qqmusic: { level: "jymaster", selection: "qqmusic:master" },
+    };
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       if (options.qualitySelection === "qqmusic:F000")
         return Promise.resolve({
@@ -1271,8 +1280,9 @@ describe("播放档位校验与降档兜底", () => {
   });
 
   it("降档耗尽后保留权限错误，不替换成没有插件", async () => {
-    mocks.songLevel = "jymaster";
-    mocks.songQualitySelection = "netease:jymaster";
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       if (!options.qualitySelection) {
         options.onPluginBlocked("denied", "PLUGIN_ACCESS_DENIED");
@@ -1289,8 +1299,9 @@ describe("播放档位校验与降档兜底", () => {
   });
 
   it("每档都无资源时有限收敛，不高于原目标且不尝试音效档", async () => {
-    mocks.songLevel = "lossless";
-    mocks.songQualitySelection = "netease:lossless";
+    mocks.qualityByPlatform = {
+      netease: { level: "lossless", selection: "netease:lossless" },
+    };
     mocks.resolve.mockReset().mockImplementation((_track, options) => {
       options.onError("URL_RESOLVE_FAILED");
       return Promise.resolve(null);
@@ -1304,5 +1315,137 @@ describe("播放档位校验与降档兜底", () => {
       "netease:standard",
     ]);
     expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it("网易 master 与咪咕 HQ 读取各自独立的平台 profile", async () => {
+    mocks.qualityByPlatform = {
+      netease: { level: "jymaster", selection: "netease:jymaster" },
+    };
+    const ladder: Array<string | undefined> = [];
+    mocks.resolve
+      .mockReset()
+      .mockImplementation(
+        (_track: Track, options: { qualitySelection?: string; onError: (e: string) => void }) => {
+          ladder.push(options.qualitySelection);
+          options.onError("URL_RESOLVE_FAILED");
+          return Promise.resolve(null);
+        },
+      );
+    const { playFrom } = await import("./index");
+    await playFrom([mocks.track as Track]);
+    // 网易按已保存的 master 目标逐档降级
+    expect(ladder).toEqual([
+      undefined,
+      "netease:hires",
+      "netease:lossless",
+      "netease:exhigh",
+      "netease:higher",
+      "netease:standard",
+    ]);
+    // 咪咕未保存 profile：读 HQ 缺省逐档，而不是继承网易的 master
+    ladder.length = 0;
+    const miguTrack = { ...mocks.track, id: "migu-1", source: "migu" } as Track;
+    mocks.status.currentTrack = miguTrack as typeof mocks.track;
+    await playFrom([miguTrack as Track]);
+    expect(ladder).toEqual([undefined, "migu:PQ"]);
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
+  it("手动切档跳过本地匹配，失败后恢复带 CUE 元数据的本地同曲", async () => {
+    const cueLocal = {
+      id: "local:cue-track",
+      source: "local",
+      title: "同曲分轨",
+      artists: [],
+      duration: 250_000,
+      path: "D:/music/same.flac",
+      cuePath: "D:/music/same.cue",
+      cueAudioPath: "D:/music/same.flac",
+      cueStartMs: 10_000,
+      cueEndMs: 250_000,
+    } as Track;
+    mocks.resolve
+      .mockReset()
+      .mockImplementation(
+        (_track: Track, options: { skipLocalMatch?: boolean; skipOfficialOnline?: boolean }) => {
+          if (!options.skipLocalMatch) {
+            return Promise.resolve({
+              source: "D:/music/same.flac",
+              fromCache: false,
+              provider: "local",
+              localTrack: cueLocal,
+            });
+          }
+          if (options.skipOfficialOnline) return Promise.resolve(null);
+          return Promise.resolve({
+            source: "https://music/switch-target",
+            fromCache: false,
+            provider: "official",
+            qualitySelection: "netease:exhigh",
+          });
+        },
+      );
+    mocks.load.mockImplementation((source: string) =>
+      Promise.resolve(
+        source === "D:/music/same.flac"
+          ? okResult({})
+          : { success: false, error: "FILE_DECODE_ERROR" },
+      ),
+    );
+    const play = vi.fn().mockResolvedValue({ success: true });
+    Object.assign(window.api.player, { play });
+    const { playFrom, reloadCurrentTrack } = await import("./index");
+    const { toast } = await import("@/composables/useToast");
+    // 首播命中本地同曲并成功，记录 loadedLocalTrack
+    await playFrom([mocks.track as Track]);
+    expect(mocks.resolve.mock.calls[0]?.[1]).toMatchObject({ skipLocalMatch: false });
+    expect(mocks.status.currentSource).toBe("D:/music/same.flac");
+    // 手动切档：本次重载强制跳过本地匹配
+    mocks.status.position = 0;
+    expect(await reloadCurrentTrack(true, true)).toBe(false);
+    expect(mocks.resolve.mock.calls[1]?.[1]).toMatchObject({
+      skipLocalMatch: true,
+      skipDownloaded: true,
+      skipCache: true,
+    });
+    expect(mocks.resolve.mock.calls[2]?.[1]).toMatchObject({ skipOfficialOnline: true });
+    expect(toast.error).toHaveBeenCalledWith("quality.playback.targetUnavailable");
+    // 切档失败恢复原本地 CUE 音源：不贴失败的档位选择，CUE 元数据随 load 下发
+    const restoreCall = mocks.load.mock.calls.at(-1)!;
+    expect(restoreCall[0]).toBe("D:/music/same.flac");
+    expect(restoreCall[1]).toMatchObject({ autoPlay: false, localTrack: cueLocal });
+    expect(restoreCall[1].qualitySelection).toBeUndefined();
+    expect(restoreCall[1].localTrack?.cueStartMs).toBe(10_000);
+    expect(restoreCall[1].localTrack?.cueEndMs).toBe(250_000);
+    expect(play).toHaveBeenCalledOnce();
+  });
+
+  it("本地同曲播放按解码真实时长展示，不套用在线估计", async () => {
+    const localHit = {
+      id: "local:decoded",
+      source: "local",
+      title: "本地同曲",
+      artists: [],
+      duration: 250_000,
+      path: "D:/music/same.flac",
+    } as Track;
+    mocks.resolve.mockReset().mockResolvedValue({
+      source: "D:/music/same.flac",
+      fromCache: false,
+      provider: "local",
+      localTrack: localHit,
+    });
+    // 主进程按本地文件解码回传真实时长；在线曲自身 duration 估计为 1000
+    mocks.load.mockImplementation(() =>
+      Promise.resolve({
+        success: true,
+        data: { detail: {}, mediaInfo: { duration: 240_500 } },
+      }),
+    );
+    const { playFrom } = await import("./index");
+    await playFrom([mocks.track as Track]);
+    expect(mocks.status.duration).toBe(240_500);
+    expect(mocks.media.track.id).toBe(mocks.track.id);
+    expect(mocks.media.track.source).toBe("netease");
   });
 });

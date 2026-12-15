@@ -7,8 +7,7 @@ const mocks = vi.hoisted(() => ({
   settings: {
     player: {
       preloadNextTrack: true,
-      songLevel: "hq",
-      songQualitySelection: undefined as string | undefined,
+      qualityByPlatform: {} as Record<string, { level: string; selection?: string }>,
       allowTrialPlay: false,
       transitionMode: "crossfade",
       transitionPreference: "standard",
@@ -27,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     },
     preset: { skipKeywordsSongs: false, skipTrackKeywords: [] },
   },
+  library: { tracks: [] as unknown[] },
   status: {
     currentTrack: { id: "current" },
     state: "playing",
@@ -47,6 +47,7 @@ vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
 vi.mock("@/stores/media", () => ({ useMediaStore: () => ({ track: { id: "current" } }) }));
 vi.mock("@/stores/streaming", () => ({ useStreamingStore: () => ({ activeServerId: "server" }) }));
 vi.mock("@/stores/plugins", () => ({ usePluginsStore: () => ({ list: [] }) }));
+vi.mock("@/stores/library", () => ({ useLibraryStore: () => mocks.library }));
 vi.mock("@/stores/queue", () => ({ queue: { value: [] } }));
 vi.mock("@/core/player/candidate", () => ({ getNextTrackCandidate: () => mocks.candidate }));
 vi.mock("@/services/audioSource", () => ({ resolveTrackSource: mocks.resolve }));
@@ -65,7 +66,8 @@ describe("下一曲真实预载", () => {
     mocks.settings.player.preloadNextTrack = true;
     mocks.settings.player.transitionMode = "crossfade";
     mocks.settings.player.transitionPreference = "standard";
-    mocks.settings.player.songQualitySelection = undefined;
+    mocks.settings.player.qualityByPlatform = {};
+    mocks.library = reactive({ tracks: [] as unknown[] });
     mocks.settings.system.cache.songCache = { enabled: true, cacheStreaming: true };
     mocks.candidate.track = { id: "next", source: "netease" };
     mocks.prepare.mockResolvedValue(true);
@@ -380,6 +382,56 @@ describe("下一曲真实预载", () => {
     expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)?.preparedId).toBeDefined();
   });
 
+  it("命中本地同曲时按 localTrack 的 CUE 起点准备，缓存 source 保留 localTrack", async () => {
+    Object.assign(mocks.candidate.track, { cueStartMs: 120000, cueEndMs: 240000 });
+    mocks.resolve.mockResolvedValue({
+      source: "C:/music/album.flac",
+      provider: "local",
+      fromCache: false,
+      localTrack: {
+        id: "local-next",
+        source: "local",
+        title: "next",
+        artists: [],
+        duration: 60000,
+        path: "C:/music/album.flac",
+        cueStartMs: 90000,
+        cueEndMs: 150000,
+      },
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    // 候选是 120000 起点的分轨，但解析命中本地同曲（90000 起点），预载按后者片段准备
+    expect(mocks.prepare).toHaveBeenCalledWith(
+      expect.any(String),
+      "C:/music/album.flac",
+      90000,
+      "standard",
+    );
+    const consumed = preloader.consumePreloadedTrack(mocks.candidate.track as Track);
+    expect(consumed?.source?.localTrack?.cueStartMs).toBe(90000);
+    expect(consumed?.source?.localTrack?.path).toBe("C:/music/album.flac");
+  });
+
+  it("未命中本地同曲时仍按候选自身 CUE 起点准备", async () => {
+    Object.assign(mocks.candidate.track, { cueStartMs: 120000, cueEndMs: 240000 });
+    mocks.resolve.mockResolvedValue({
+      source: "C:/music/album.flac",
+      provider: "local",
+      fromCache: false,
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    expect(mocks.prepare).toHaveBeenCalledWith(
+      expect.any(String),
+      "C:/music/album.flac",
+      120000,
+      "standard",
+    );
+  });
+
   it("等待缓存完成后才准备原生槽位，并将缓存路径与代次交给切歌", async () => {
     let finish!: (path: string) => void;
     const cacheRequest = vi.fn(
@@ -458,13 +510,53 @@ describe("下一曲真实预载", () => {
     expect(preloader.consumePreloadedTrack(mocks.candidate.track as Track)).toBeNull();
   });
 
-  it("关闭缓存后不再启动预载", async () => {
-    mocks.settings.system.cache.songCache.enabled = false;
+  it("缓存关闭时在线候选命中本地同曲仍按本地预载", async () => {
+    mocks.settings.system.cache.songCache = { enabled: false, cacheStreaming: false };
+    mocks.candidate.track = { id: "next", source: "netease" };
+    mocks.resolve.mockResolvedValue({
+      source: "C:/lib/next.flac",
+      provider: "local",
+      fromCache: false,
+      localTrack: {
+        id: "lib-next",
+        source: "local",
+        title: "next",
+        artists: [],
+        duration: 60000,
+        path: "C:/lib/next.flac",
+      },
+    });
     const preloader = await import("./nextTrackPreloader");
     preloader.scheduleNextTrackPreload();
     await flushPromises();
-    expect(mocks.resolve).not.toHaveBeenCalled();
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    expect(mocks.resolve.mock.calls[0]?.[1]).toMatchObject({
+      silent: true,
+      onlyLocalMatch: true,
+    });
+    expect(mocks.prepare).toHaveBeenCalledWith(
+      expect.any(String),
+      "C:/lib/next.flac",
+      undefined,
+      "standard",
+    );
+    expect(
+      preloader.consumePreloadedTrack(mocks.candidate.track as Track)?.preparedId,
+    ).toBeTruthy();
+  });
+
+  it("缓存关闭时本地未命中不发起在线预载调用", async () => {
+    mocks.settings.system.cache.songCache = { enabled: false, cacheStreaming: false };
+    mocks.candidate.track = { id: "next", source: "netease" };
+    // audioSource onlyLocalMatch 语义：本地检查未命中直接返回 null（真实 resolver 集成由该 owner 另测）
+    mocks.resolve.mockResolvedValue(null);
+    const preloader = await import("./nextTrackPreloader");
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    expect(mocks.resolve.mock.calls[0]?.[1]).toMatchObject({ onlyLocalMatch: true });
     expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(preloader.consumePreloadedTrack(mocks.candidate.track as Track)).toBeNull();
   });
 
   it("试听和缓存失败仍保留正常加载路径，不假报原生预载成功", async () => {
@@ -523,8 +615,10 @@ describe("下一曲真实预载", () => {
     expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)?.preparedId).toBeTruthy();
   });
 
-  it("预载请求携带保存的具体音质选择", async () => {
-    mocks.settings.player.songQualitySelection = "qqmusic:master";
+  it("预载请求携带候选平台的独立音质选择与 shouldContinue 守卫", async () => {
+    mocks.settings.player.qualityByPlatform = {
+      qqmusic: { level: "jymaster", selection: "qqmusic:master" },
+    };
     mocks.candidate.track = { id: "next", source: "qqmusic" };
     mocks.resolve.mockResolvedValue({
       source: "C:/cache/next.bin",
@@ -538,11 +632,82 @@ describe("下一曲真实预载", () => {
       silent: true,
       qualitySelection: "qqmusic:master",
     });
+    expect(mocks.resolve.mock.calls[0]?.[1]?.shouldContinue).toBeTypeOf("function");
     expect(preloader.consumePreloadedTrack(mocks.candidate.track as Track)).not.toBeNull();
   });
 
+  it("非平台来源不消费任何平台偏好：其他平台配置不影响本地候选", async () => {
+    mocks.settings.player.qualityByPlatform = { netease: { level: "hi-res" } };
+    mocks.candidate.track.source = "local";
+    mocks.resolve.mockResolvedValue({
+      source: "C:/music/next.flac",
+      provider: "local",
+      fromCache: false,
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    // 本地候选按缺省 HQ 解析且不带具体选择，不会被 qualitySelection 排除
+    expect(mocks.resolve.mock.calls[0]?.[1]).toMatchObject({
+      silent: true,
+      qualitySelection: undefined,
+    });
+    expect(mocks.prepare).toHaveBeenCalledOnce();
+  });
+
+  it("无关平台偏好变更不重算也不作废已就绪的下一曲预载", async () => {
+    mocks.candidate.track = { id: "next", source: "netease" };
+    mocks.settings.player.qualityByPlatform = { netease: { level: "hq" } };
+    mocks.resolve.mockResolvedValue({
+      source: "C:/cache/next.bin",
+      provider: "cache",
+      fromCache: true,
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.installNextTrackPreloadWatchers();
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    // 修改 qqmusic 的独立偏好：触发重算，但候选（netease）有效偏好不变，指纹一致复用已有预载
+    mocks.settings.player.qualityByPlatform = {
+      netease: { level: "hq" },
+      qqmusic: { level: "lossless", selection: "qqmusic:qq-spatial-2.0" },
+    };
+    await flushPromises();
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    expect(
+      preloader.consumePreloadedTrack(mocks.candidate.track as Track)?.preparedId,
+    ).toBeTruthy();
+  });
+
+  it("候选平台自身的偏好变更会作废旧预载并按新档位重算", async () => {
+    mocks.candidate.track = { id: "next", source: "netease" };
+    mocks.resolve.mockResolvedValue({
+      source: "C:/cache/next.bin",
+      provider: "cache",
+      fromCache: true,
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.installNextTrackPreloadWatchers();
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    const firstId = mocks.prepare.mock.calls[0]?.[0];
+    expect(firstId).toBeTruthy();
+    mocks.settings.player.qualityByPlatform = { netease: { level: "lossless" } };
+    await flushPromises();
+    expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    const secondId = mocks.prepare.mock.calls[1]?.[0];
+    expect(secondId).toBeTruthy();
+    expect(secondId).not.toBe(firstId);
+    expect(preloader.consumePreloadedTrack(mocks.candidate.track as Track)?.preparedId).toBe(
+      secondId,
+    );
+  });
+
   it("QQ 全景声 plain 与 plus 选择上下文互不匹配，切换后预载作废", async () => {
-    mocks.settings.player.songQualitySelection = "qqmusic:qq-spatial";
+    mocks.settings.player.qualityByPlatform = {
+      qqmusic: { level: "sky", selection: "qqmusic:qq-spatial" },
+    };
     mocks.candidate.track = { id: "next", source: "qqmusic" };
     mocks.resolve.mockResolvedValue({
       source: "C:/cache/next.bin",
@@ -554,14 +719,18 @@ describe("下一曲真实预载", () => {
     await flushPromises();
     expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)?.preparedId).toBeTruthy();
     // 同属 sky 档的另一具体选择（plus）：上下文指纹不同，旧预载不能冒用
-    mocks.settings.player.songQualitySelection = "qqmusic:qq-spatial-2.0";
+    mocks.settings.player.qualityByPlatform = {
+      qqmusic: { level: "sky", selection: "qqmusic:qq-spatial-2.0" },
+    };
     await flushPromises();
     expect(preloader.consumePreloadedTrack(mocks.candidate.track as Track)).toBeNull();
     expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)).toBeNull();
   });
 
   it("具体音质选择生效时推迟缓存写入，只预解析地址", async () => {
-    mocks.settings.player.songQualitySelection = "qqmusic:qq-spatial-2.0";
+    mocks.settings.player.qualityByPlatform = {
+      qqmusic: { level: "sky", selection: "qqmusic:qq-spatial-2.0" },
+    };
     mocks.candidate.track = { id: "next", source: "qqmusic" };
     const cacheRequest = vi.fn().mockResolvedValue("C:/cache/next.bin");
     mocks.resolve.mockResolvedValue({
@@ -598,5 +767,28 @@ describe("下一曲真实预载", () => {
       source: "C:/cache/next.bin",
       provider: "cache",
     });
+  });
+
+  it("本地库 tracks 引用变化后预载按新代次作废重算", async () => {
+    mocks.candidate.track.source = "local";
+    Object.assign(mocks.candidate.track, { path: "C:/music/next.flac" });
+    mocks.resolve.mockResolvedValue({
+      source: "C:/music/next.flac",
+      provider: "local",
+      fromCache: false,
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.installNextTrackPreloadWatchers();
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    expect(mocks.resolve).toHaveBeenCalledOnce();
+    expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)?.preparedId).toBeTruthy();
+    // 库整体浅替换：tracks 引用变化 → 指纹代次递增 → 旧预载作废并重算（不序列化整个库）
+    mocks.library.tracks = [{ id: "lib-next", path: "C:/lib/next.flac" }];
+    await flushPromises();
+    expect(mocks.resolve).toHaveBeenCalledTimes(2);
+    expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)?.preparedId).toBe(
+      mocks.prepare.mock.calls[1]?.[0],
+    );
   });
 });

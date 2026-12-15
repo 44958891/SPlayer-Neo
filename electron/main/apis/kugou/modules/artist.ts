@@ -173,26 +173,31 @@ const resolveAuthorId = async (idOrName: string): Promise<string> => {
   return idOrName;
 };
 
+/** 按页读取歌手曲目和专辑，详情仅在首页请求 */
 const artist: KGModule = async (params) => {
   const rawId = String(params.id ?? params.author_id ?? params.artist_id ?? "").trim();
   if (!rawId) return { code: 400, message: "id required" };
 
   const id = await resolveAuthorId(rawId);
   const clienttime = Math.floor(Date.now() / 1000);
+  const page = Math.max(1, Math.floor(Number(params.page) || 1));
+  if (!Number.isFinite(page) || page > 200) throw new Error("KG artist page limit exceeded");
 
   const [detailRes, songsRes, albumsRes] = await Promise.all([
-    kgGatewayRequest<{ data?: RawArtistDetail }>("/kmr/v3/author", {
-      method: "POST",
-      data: { author_id: id },
-      headers: { "x-router": "openapi.kugou.com", "kg-tid": "36" },
-    }),
+    page > 1
+      ? Promise.resolve({ data: {} as RawArtistDetail })
+      : kgGatewayRequest<{ data?: RawArtistDetail }>("/kmr/v3/author", {
+          method: "POST",
+          data: { author_id: id },
+          headers: { "x-router": "openapi.kugou.com", "kg-tid": "36" },
+        }),
     kgGatewayRequest<{ data?: RawArtistAudio[]; total?: number }>("/kmr/v1/audio_group/author", {
       method: "POST",
       baseURL: "https://openapi.kugou.com",
       data: {
         author_id: id,
         pagesize: 50,
-        page: 1,
+        page,
         sort: 1,
         area_code: "all",
         clienttime,
@@ -205,7 +210,7 @@ const artist: KGModule = async (params) => {
       data: {
         author_id: id,
         pagesize: 50,
-        page: 1,
+        page,
         sort: 3,
         category: 1,
         area_code: "all",
@@ -254,6 +259,12 @@ const artist: KGModule = async (params) => {
     artist: artistInfo,
     songs,
     albums,
+    page,
+    songsMore:
+      rawSongs.length > 0 && (songsRes.total ? page * 50 < songsRes.total : rawSongs.length === 50),
+    albumsMore:
+      rawAlbums.length > 0 &&
+      (albumsRes.total ? page * 50 < albumsRes.total : rawAlbums.length === 50),
   };
 };
 

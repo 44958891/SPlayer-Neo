@@ -5,6 +5,7 @@
 import type { Track } from "@shared/types/player";
 import type { ResolvedTrackSource } from "@/services/audioSource";
 import { resolveTrackSource } from "@/services/audioSource";
+import { getPlaybackQualityPreference } from "@shared/utils/playbackQualityPreferences";
 import { createPlaybackSourceInfo } from "@shared/utils/playbackSource";
 import { validateQualityProvenance } from "@shared/utils/qualityProvenance";
 import { getNextTrackCandidate } from "@/core/player/candidate";
@@ -14,6 +15,7 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useStreamingStore } from "@/stores/streaming";
 import { usePluginsStore } from "@/stores/plugins";
+import { useLibraryStore } from "@/stores/library";
 import { useMediaStore } from "@/stores/media";
 import * as queue from "@/stores/queue";
 
@@ -34,6 +36,10 @@ let currentContextKey: string | null = null;
 let pendingCover: HTMLImageElement | null = null;
 let transitionPreparedId: string | null = null;
 let stopContextWatch: (() => void) | null = null;
+/** 最近一次参与指纹的本地库 tracks 引用（库整体浅替换时变化） */
+let lastLibraryTracks: Track[] | null = null;
+/** 本地库代次：tracks 引用变化时递增，用于指纹失效本地同曲匹配类预载 */
+let libraryRevision = 0;
 
 /**
  * 拼装上下文指纹，用于去重与作废
@@ -45,6 +51,15 @@ const buildContextKey = (track: Track): string => {
   const streaming = useStreamingStore();
   const plugins = usePluginsStore();
 
+  // 本地库代次：只比较 tracks 引用（库为整体浅替换），变化即递增；不序列化整个大库
+  const libraryTracks = useLibraryStore().tracks;
+  if (libraryTracks !== lastLibraryTracks) {
+    lastLibraryTracks = libraryTracks;
+    libraryRevision++;
+  }
+  // 候选来源自己的独立平台偏好；无关平台变更不改变指纹，已有预载可复用
+  const preference = getPlaybackQualityPreference(settings.player, track.source);
+
   const parts = [
     track.id,
     track.source,
@@ -54,8 +69,9 @@ const buildContextKey = (track: Track): string => {
     track.cueAudioPath ?? "",
     track.cueStartMs ?? "",
     track.cueEndMs ?? "",
-    settings.player.songLevel,
-    settings.player.songQualitySelection ?? "",
+    preference.level,
+    preference.selection ?? "",
+    libraryRevision,
     settings.player.transitionMode,
     settings.player.transitionPreference,
     settings.player.allowTrialPlay,
@@ -226,13 +242,10 @@ export const scheduleNextTrackPreload = (): void => {
   }
 
   const candidateTrack = candidateResult.track;
-  if (
+  // 缓存不可用时的在线候选降级为仅本地匹配：命中本地同曲仍预载，未命中不发起任何在线/插件请求
+  const localOnly =
     candidateTrack.source !== "local" &&
-    (!settings.system.cache.songCache.enabled || !settings.system.cache.songCache.cacheStreaming)
-  ) {
-    invalidateNextTrackPreload();
-    return;
-  }
+    (!settings.system.cache.songCache.enabled || !settings.system.cache.songCache.cacheStreaming);
   const contextKey = buildContextKey(candidateTrack);
   // 上下文指纹一致且已有缓存，避免重复触发
   if (cachedResult && cachedResult.contextKey === contextKey) {
@@ -265,10 +278,16 @@ export const scheduleNextTrackPreload = (): void => {
       if (candidateTrack.cover) {
         void preloadCover(candidateTrack.cover);
       }
+      // 候选来源自己的独立音质偏好；本地等非平台来源按缺省 HQ 且不带具体选择，不会被排除
+      const preference = getPlaybackQualityPreference(settings.player, candidateTrack.source);
       // 音源预拉取；带上与播放一致的具体音质选择，预载结果才不会与实际请求档位错位
+      // onlyLocalMatch：缓存不可用时的在线候选仅做本地同曲匹配，未命中由 audioSource 直接返回 null
       let source = await resolveTrackSource(candidateTrack, {
         silent: true,
-        qualitySelection: settings.player.songQualitySelection,
+        qualitySelection: preference.selection,
+        onlyLocalMatch: localOnly,
+        // 库查找等待期间预载可能已失效，交给音源解析在挂起点自行退出
+        shouldContinue: () => token === currentToken,
       });
       if (token !== currentToken) return;
       if (!source) {
@@ -280,7 +299,7 @@ export const scheduleNextTrackPreload = (): void => {
         return;
       }
       // 具体音质选择生效时缓存写入推迟到播放校验通过之后：预载只预解析地址，不落完整缓存文件
-      const deferCacheWrite = Boolean(settings.player.songQualitySelection);
+      const deferCacheWrite = Boolean(preference.selection);
       if (source.cacheRequest && !deferCacheWrite) {
         const cachedPath = await source.cacheRequest(id, abort.signal);
         if (token !== currentToken) return;
@@ -316,7 +335,8 @@ export const scheduleNextTrackPreload = (): void => {
         const ready = await window.api.player.prepareNext(
           id,
           source.source,
-          candidateTrack.cueStartMs,
+          // 命中本地同曲时按解析结果携带的本地 CUE 范围准备，未命中回退候选自身起点
+          source.localTrack?.cueStartMs ?? candidateTrack.cueStartMs,
           settings.player.transitionMode === "crossfade"
             ? settings.player.transitionPreference
             : undefined,
@@ -356,15 +376,16 @@ export const installNextTrackPreloadWatchers = (): void => {
   const status = useStatusStore();
   const streaming = useStreamingStore();
   const plugins = usePluginsStore();
-  stopContextWatch = watch(
+  const library = useLibraryStore();
+  const stopMainContext = watch(
     () => [
       settings.player.preloadNextTrack,
       settings.player.transitionMode,
       settings.player.transitionPreference,
       settings.system.cache.songCache.enabled,
       settings.system.cache.songCache.cacheStreaming,
-      settings.player.songLevel,
-      settings.player.songQualitySelection,
+      // 独立平台偏好：watch 整个小映射（5 平台），任一平台变更都重算；是否复用由指纹按候选平台决定
+      JSON.stringify(settings.player.qualityByPlatform),
       settings.player.allowTrialPlay,
       status.playIndex,
       status.state,
@@ -396,6 +417,14 @@ export const installNextTrackPreloadWatchers = (): void => {
     scheduleNextTrackPreload,
     { flush: "post" },
   );
+  // 本地库变更：只追踪 tracks 引用（库整体浅替换），变化后重算并由指纹代次作废旧预载，不序列化整个库
+  const stopLibraryTracks = watch(() => library.tracks, scheduleNextTrackPreload, {
+    flush: "post",
+  });
+  stopContextWatch = () => {
+    stopMainContext();
+    stopLibraryTracks();
+  };
 };
 
 /** 清理预载上下文监听 */

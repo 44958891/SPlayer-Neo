@@ -17,6 +17,7 @@ import {
   resolvePlatformQuality,
 } from "@shared/utils/platformQuality";
 import { isPlatform } from "@shared/types/platform";
+import { getPlaybackQualityPreference } from "@shared/utils/playbackQualityPreferences";
 import { qualityRank } from "@shared/utils/quality";
 import { handleEvent } from "./events";
 import type { RepeatMode, ShuffleMode } from "@/stores/status";
@@ -72,6 +73,8 @@ interface LoadRuntimeOptions {
   /** 提交结果前检查所属播放操作是否仍有效 */
   shouldContinue?: () => boolean;
   playbackSource?: PlaybackSourceInfo;
+  /** 在线曲目命中的本地音源及分轨范围 */
+  localTrack?: Track;
   /** 待消费的原生预载槽位标识，仅用于首次加载尝试 */
   preparedId?: string;
   /** 是否抑制错误提示 */
@@ -88,6 +91,8 @@ interface LoadRuntimeOptions {
 
 /** 单次音源兜底过程的重试状态 */
 interface SourceRetryState {
+  /** 本轮本地同曲读取失败后不再重复匹配 */
+  skipLocalMatch: boolean;
   /** 已下载文件加载失败后不再重复命中 */
   skipDownloaded: boolean;
   /** 显式切换音质时跳过已有歌曲缓存 */
@@ -117,6 +122,8 @@ type LoadSourceResult =
 
 /** 引擎 load 竞态 token */
 let loadToken = 0;
+/** 当前成功加载的本地同曲范围，用于显式切档失败时恢复 */
+let loadedLocalTrack: Track | undefined;
 /** loadTrack 竞态 token */
 let trackToken = 0;
 let transitionInFlight = false;
@@ -217,7 +224,10 @@ export const load = async (
   // 清除上一次 seek 残留
   seekTarget = null;
   playback.setSeeking(false);
-  resetForLoad(meta?.duration ?? 0, options.transitionResult?.data?.playback);
+  resetForLoad(
+    options.localTrack?.duration ?? meta?.duration ?? 0,
+    options.transitionResult?.data?.playback,
+  );
   // 非本地并行歌词与取色
   const isOnline = meta?.source !== "local";
   if (isOnline) {
@@ -234,6 +244,7 @@ export const load = async (
         context: options.context,
         preparedId: options.preparedId,
         playbackSource: options.playbackSource,
+        localTrack: options.localTrack,
         qualityProvenance: options.qualityProvenance,
         qualitySelection: options.qualitySelection,
       }));
@@ -245,6 +256,7 @@ export const load = async (
     )
       return { ok: false };
     if (result.success && result.data) {
+      loadedLocalTrack = options.localTrack;
       const { detail, mediaInfo } = result.data;
       consecutiveFailures = 0;
       const media = useMediaStore();
@@ -261,7 +273,9 @@ export const load = async (
         extractColorFromUrl(enriched?.cover ?? null);
         if (enriched) void coverLoader.loadCoverForTrack(enriched);
       }
-      const dur = enriched?.duration ?? mediaInfo.duration;
+      const dur = options.localTrack
+        ? mediaInfo.duration
+        : (enriched?.duration ?? mediaInfo.duration);
       status.duration = dur;
       status.state = result.data.playback?.state ?? (autoPlay ? "playing" : "paused");
       status.currentSource = source;
@@ -295,6 +309,7 @@ export const load = async (
 
 /** 创建音源重试状态 */
 const createSourceRetryState = (): SourceRetryState => ({
+  skipLocalMatch: false,
   skipDownloaded: false,
   skipCache: false,
   skipOfficialOnline: false,
@@ -308,6 +323,7 @@ const createSourceRetryState = (): SourceRetryState => ({
  * @param onError - 解析失败原因回调
  * @param qualitySelection - 本轮请求档位
  * @param onPluginBlocked - 本次播放中应跳过的权限或额度失败插件
+ * @param shouldContinue - 当前播放操作是否仍有效
  * @returns 当前档位的音源
  */
 const resolveTrackSourceWithRetry = (
@@ -316,12 +332,15 @@ const resolveTrackSourceWithRetry = (
   onError: (error: string) => void,
   qualitySelection?: string,
   onPluginBlocked?: (pluginId: string) => void,
+  shouldContinue?: () => boolean,
 ): Promise<ResolvedTrackSource | null> =>
   resolveTrackSource(track, {
     silent: true,
     onError,
     qualitySelection,
     onPluginBlocked,
+    shouldContinue,
+    skipLocalMatch: retry.skipLocalMatch,
     skipDownloaded: retry.skipDownloaded,
     skipCache: retry.skipCache,
     skipOfficialOnline: retry.skipOfficialOnline,
@@ -338,6 +357,10 @@ const markRetryableSourceFailure = (
   resolved: ResolvedTrackSource,
   retry: SourceRetryState,
 ): boolean => {
+  if (resolved.provider === "local" && resolved.localTrack && !retry.skipLocalMatch) {
+    retry.skipLocalMatch = true;
+    return true;
+  }
   if (resolved.provider === "download" && !retry.skipDownloaded) {
     retry.skipDownloaded = true;
     return true;
@@ -430,6 +453,7 @@ const assessLoadedQuality = (
  * @param qualitySelection - 本轮取链目标，缺省时使用保存的设置
  * @param originalSelection - 降档请求保留的原始目标，用于实际音质提示
  * @param blockedPlugins - 本次播放中权限或额度失败的插件，跨档不再请求
+ * @param localRetry - 本次播放共享的本地失败状态，降档时不重复尝试坏文件
  * @returns 本轮加载结果，包含取消、无法解析或已完成加载的状态
  */
 const loadTrackAtQuality = async (
@@ -444,8 +468,10 @@ const loadTrackAtQuality = async (
   qualitySelection?: string,
   originalSelection?: string,
   blockedPlugins = new Set<string>(),
+  localRetry = { skip: false },
 ): Promise<LoadSourceResult> => {
   const retry = createSourceRetryState();
+  retry.skipLocalMatch = forceNewQuality || localRetry.skip;
   retry.skipDownloaded = forceNewQuality;
   retry.skipCache = forceNewQuality || Boolean(qualitySelection);
   retry.skipDownloaded ||= Boolean(qualitySelection);
@@ -470,6 +496,7 @@ const loadTrackAtQuality = async (
       suppressErrorToast: true,
       shouldContinue,
       playbackSource: entry.resolved.playbackSource,
+      localTrack: entry.resolved.localTrack,
       qualityProvenance: entry.resolved.qualityProvenance,
       qualitySelection: entry.resolved.qualitySelection,
       context,
@@ -502,6 +529,7 @@ const loadTrackAtQuality = async (
           blockedPlugins.add(pluginId);
           retry.skippedPluginIds.add(pluginId);
         },
+        shouldContinue,
       ));
     firstTry = null;
     if (!shouldContinue()) return { status: "cancelled" };
@@ -510,7 +538,12 @@ const loadTrackAtQuality = async (
       if (lastPlayableShortfall) return await finalizeShortfall(lastPlayableShortfall);
       return lastFailure ?? { status: "unresolved", error: resolutionError };
     }
-    if (qualitySelection && originalSelection) {
+    if (
+      qualitySelection &&
+      originalSelection &&
+      resolved.provider !== "local" &&
+      resolved.provider !== "download"
+    ) {
       resolved = { ...resolved, qualitySelection: originalSelection, cacheRequest: undefined };
     }
     const result = await load(resolved.source, autoPlay, track, {
@@ -518,6 +551,7 @@ const loadTrackAtQuality = async (
       suppressErrorToast: true,
       shouldContinue,
       playbackSource: resolved.playbackSource,
+      localTrack: resolved.localTrack,
       qualityProvenance: resolved.qualityProvenance,
       qualitySelection: resolved.qualitySelection,
       context,
@@ -575,7 +609,10 @@ const loadTrackAtQuality = async (
       isNetworkFailure;
     const canRetry =
       !result.ok && shouldTryNextSource && markRetryableSourceFailure(resolved, retry);
-    if (canRetry) continue;
+    if (canRetry) {
+      localRetry.skip ||= retry.skipLocalMatch;
+      continue;
+    }
     return { status: "loaded", result, resolved };
   }
   // 达到尝试上限：可播降档兜底（必要时重载恢复引擎状态）与最后一次失败优先
@@ -593,6 +630,7 @@ const loadTrackAtQuality = async (
  * @param initialResolved - 首轮已准备的来源
  * @param preparedId - 首轮预载槽位
  * @param forceNewQuality - 是否为用户手动切档
+ * @param skipLocalMatch - 恢复失败音源时跳过本地匹配
  * @returns 可播结果或保留具体原因的失败
  */
 const loadTrackSourceWithFallback = async (
@@ -604,15 +642,14 @@ const loadTrackSourceWithFallback = async (
   initialResolved?: ResolvedTrackSource | null,
   preparedId?: string,
   forceNewQuality = false,
+  skipLocalMatch = false,
 ): Promise<LoadSourceResult> => {
   const blockedPlugins = new Set<string>();
+  const localRetry = { skip: skipLocalMatch };
   const settings = useSettingsStore();
+  const preference = getPlaybackQualityPreference(settings.player, track.source);
   const target = isPlatform(track.source)
-    ? resolvePlatformQuality(
-        track.source,
-        settings.player.songLevel,
-        settings.player.songQualitySelection,
-      )
+    ? resolvePlatformQuality(track.source, preference.level, preference.selection)
     : undefined;
   let result = await loadTrackAtQuality(
     track,
@@ -626,6 +663,7 @@ const loadTrackSourceWithFallback = async (
     undefined,
     undefined,
     blockedPlugins,
+    localRetry,
   );
   if (forceNewQuality || !target || !isPlatform(track.source)) return result;
   const lowerOptions = PLATFORM_QUALITY_OPTIONS[track.source]
@@ -686,6 +724,7 @@ const loadTrackSourceWithFallback = async (
       option.id,
       target.id,
       blockedPlugins,
+      localRetry,
     );
   }
   if (
@@ -727,6 +766,9 @@ const loadTrack = async (
     return;
   }
   const myToken = ++trackToken;
+  // 新曲尚未加载成功时，不能保留上一曲的音源用于切档恢复
+  loadedLocalTrack = undefined;
+  useStatusStore().currentSource = null;
   // 消费预载结果
   const preloaded = transitionResult ? null : consumePreloadedTrack(track);
   // 乐观更新
@@ -749,6 +791,7 @@ const loadTrack = async (
               transitionResult,
               shouldContinue: () => myToken === trackToken,
               playbackSource: transitionSource.playbackSource,
+              localTrack: transitionSource.localTrack,
               qualityProvenance: transitionSource.qualityProvenance,
               qualitySelection: transitionSource.qualitySelection,
             }),
@@ -814,6 +857,7 @@ const loadTrack = async (
  * @param selection - 当前未满足的请求目标，仍保留用于差异提示
  * @param playbackSource - 先前已接受的播放方式和原提供者
  * @param shouldContinue - 当前操作是否仍持有提交权
+ * @param localTrack - 切档前实际播放的本地分轨信息
  * @returns 是否恢复成功
  */
 const restorePreviousSource = async (
@@ -825,14 +869,19 @@ const restorePreviousSource = async (
   selection: string | undefined,
   playbackSource: PlaybackSourceInfo | undefined,
   shouldContinue: () => boolean,
+  localTrack?: Track,
 ): Promise<boolean> => {
   if (!shouldContinue()) return false;
   const restored = await load(previousSource, false, track, {
     suppressErrorToast: true,
     playbackSource,
+    localTrack,
     shouldContinue,
     qualityProvenance: provenance,
-    qualitySelection: selection,
+    qualitySelection:
+      localTrack || playbackSource?.provider === "local" || playbackSource?.provider === "download"
+        ? undefined
+        : selection,
   });
   if (!shouldContinue() || !restored.ok) return false;
   if (resumePosition > 0) await seek(resumePosition, trackToken);
@@ -847,13 +896,16 @@ const restorePreviousSource = async (
  * 热替换当前播放
  * 切换在线音质、或在线 URL 过期时调用：重新解析 URL 并从当前进度续播
  * @param forcePlay - 重载后强制播放
- * @param forceNewQuality - 显式切换音质时忽略旧下载和缓存
+ * @param forceNewQuality - 显式切换音质时忽略本地匹配、旧下载和缓存
+ * @param resumeMs - 可选的恢复位置，毫秒
+ * @param skipLocalMatch - 音源失效恢复时跳过已经失败的本地同曲
  * @returns 是否完成（成功或被更新的加载接管）；解析/加载失败返回 false，调用方据此决定是否跳曲
  */
 export const reloadCurrentTrack = async (
   forcePlay?: boolean,
   forceNewQuality = false,
   resumeMs?: number,
+  skipLocalMatch = false,
 ): Promise<boolean> => {
   const media = useMediaStore();
   const track = media.track;
@@ -866,6 +918,7 @@ export const reloadCurrentTrack = async (
   const previousSource = status.currentSource;
   const previousProvenance = media.detail?.qualityProvenance;
   const previousPlaybackSource = media.detail?.playbackSource;
+  const previousLocalTrack = loadedLocalTrack;
   const previousQualityStatus = media.detail?.playbackQuality;
   // 抢占加载令牌，与 loadTrack 互相取消
   const myToken = ++trackToken;
@@ -881,6 +934,7 @@ export const reloadCurrentTrack = async (
     undefined,
     undefined,
     forceNewQuality,
+    skipLocalMatch,
   );
   // 被更新的加载接管：由它负责结果，不算本次失败
   if (loaded.status === "cancelled") return true;
@@ -903,6 +957,7 @@ export const reloadCurrentTrack = async (
         requested,
         previousPlaybackSource,
         () => myToken === trackToken,
+        previousLocalTrack,
       );
     } else status.trackLoading = false;
     return false;
@@ -966,7 +1021,7 @@ export const recoverFromSourceFailure = async (): Promise<void> => {
   sourceRecoveryCount++;
   // 重载失败（重新解析的 URL 仍失效 / 加载报错，且不会再有 sourceError 兜底）→ 立即跳曲
   // 不传 forcePlay：遵从当前播放状态，暂停态下重载后保持暂停
-  const ok = await reloadCurrentTrack();
+  const ok = await reloadCurrentTrack(undefined, false, undefined, Boolean(loadedLocalTrack));
   if (!ok) {
     sourceRecoveryCount = 0;
     await nextTrack(wasPlaying);
@@ -1527,6 +1582,7 @@ export const trySmartTransition = async (
         meta: candidate.track,
         context: status.currentPlaybackContext,
         playbackSource: prepared.source.playbackSource,
+        localTrack: prepared.source.localTrack,
         qualityProvenance: prepared.source.qualityProvenance,
         qualitySelection: prepared.source.qualitySelection,
         autoPlay: true,

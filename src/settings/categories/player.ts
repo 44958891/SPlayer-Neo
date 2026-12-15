@@ -96,23 +96,9 @@ const playerCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "player.preloadNextTrack" },
           defaultValue: false,
-          confirm: {
-            when: (next) =>
-              Boolean(next) &&
-              (!useSettingsStore().system.cache.songCache.enabled ||
-                !useSettingsStore().system.cache.songCache.cacheStreaming),
-            titleKey: "settings.confirm.preloadCacheTitle",
-            contentKey: "settings.confirm.preloadCacheContent",
-            type: "warning",
-          },
-          action: async (enabled) => {
-            if (!enabled) {
-              useSettingsStore().player.transitionMode = "none";
-              return;
-            }
-            const settings = useSettingsStore();
-            await settings.setSystem("cache.songCache.enabled", true);
-            await settings.setSystem("cache.songCache.cacheStreaming", true);
+          /** 关闭预载同步退出过渡；开启时尊重用户缓存设置，本地同曲仍可预载 */
+          action: (enabled) => {
+            if (!enabled) useSettingsStore().player.transitionMode = "none";
           },
         },
       ],

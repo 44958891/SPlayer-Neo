@@ -21,6 +21,16 @@ export {
   upgradePlatformQuality,
 } from "@shared/utils/platformQuality";
 
+/** 各平台独立播放音质偏好：类型与读写/迁移助手（实现见 shared，渲染层仅转发） */
+export {
+  getPlaybackQualityPreference,
+  normalizePlaybackQualityPreferences,
+} from "@shared/utils/playbackQualityPreferences";
+export type {
+  PlaybackQualityPreference,
+  PlaybackQualityPreferences,
+} from "@shared/utils/playbackQualityPreferences";
+
 /** 平台 → 音源插件 source key（与 audioSource 解析使用同一套键名） */
 const PLUGIN_SOURCE_BY_PLATFORM: Record<Platform, string> = {
   netease: "wy",

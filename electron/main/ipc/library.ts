@@ -368,7 +368,15 @@ export const registerLibraryIpc = (): void => {
         deleteTracksByPaths(deleted);
       }
       libraryLog.info(`删除 ${deleted.length} 个文件，${failed.length} 个失败`);
-      return { success: true, data: { deleted: deleted.length, failed: failed.length } };
+      return {
+        success: true,
+        data: {
+          deleted: deleted.length,
+          failed: failed.length,
+          deletedPaths: deleted,
+          failedPaths: failed,
+        },
+      };
     } catch (error) {
       libraryLog.error("批量删除文件失败:", error);
       return { success: false, error: ErrorCode.UNKNOWN };

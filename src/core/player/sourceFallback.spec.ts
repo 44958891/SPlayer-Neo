@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "@shared/types/player";
+import type { PlaybackContext, Track } from "@shared/types/player";
 import { ErrorCode } from "@shared/types/errors";
 
 /**
@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
     track,
     status: {
       currentTrack: track,
+      currentPlaybackContext: undefined as PlaybackContext | undefined,
       playIndex: 0,
       shuffleMode: "off",
       repeatMode: "off",
@@ -39,12 +40,15 @@ const mocks = vi.hoisted(() => {
       currentSource: null as string | null,
     },
     media: {
-      track,
+      // 允许 setTrack 置空（清空播放）后的中间态
+      track: null as Track | null,
+      detail: undefined,
       setTrack: vi.fn(),
       setPlaybackContext: vi.fn(),
       enrichTrack: vi.fn(),
       updateLyricIndex: vi.fn(),
       setLyric: vi.fn(),
+      setPlaybackQuality: vi.fn(),
     },
     resolve: vi.fn(),
     playerLoad: vi.fn(),
@@ -59,12 +63,24 @@ vi.mock("./stats", () => ({ installPlayStats: vi.fn(), onTrackEnded: vi.fn() }))
 vi.mock("@/stores/settings", () => ({
   useSettingsStore: () => ({
     preset: { skipKeywordsSongs: false, skipTrackKeywords: [] },
-    player: { transitionMode: "off", transitionPreference: "standard", songLevel: "hires" },
+    // 走真实 helper：未配置平台读 HQ 缺省，不再读旧全局档位
+    player: {
+      transitionMode: "off",
+      transitionPreference: "standard",
+      qualityByPlatform: {},
+    },
     system: { cache: { songCache: { enabled: false } } },
   }),
 }));
 vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
-vi.mock("@/stores/media", () => ({ useMediaStore: () => mocks.media }));
+vi.mock("@/stores/media", () => ({
+  useMediaStore: () => ({
+    ...mocks.media,
+    setTrack: (track: Track | null) => {
+      mocks.media.track = track;
+    },
+  }),
+}));
 vi.mock("@/stores/streaming", () => ({ useStreamingStore: () => ({ getStreamUrl: vi.fn() }) }));
 vi.mock("@/stores/plugins", () => ({ usePluginsStore: () => ({}) }));
 vi.mock("@/stores/history", () => ({ useHistoryStore: () => ({ record: vi.fn() }) }));
@@ -105,6 +121,7 @@ vi.mock("@/services/nextTrackPreloader", () => ({
   preloadNextTrack: vi.fn(),
   consumePreloadedTrack: vi.fn(),
   invalidatePreloadedTrack: vi.fn(),
+  invalidateNextTrackPreload: vi.fn(),
 }));
 vi.mock("@/utils/color", () => ({ extractColorFromUrl: vi.fn() }));
 vi.mock("@/composables/useToast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -126,13 +143,15 @@ const windowApi = {
   onCall: null as ((src: string) => boolean) | null,
   errorCode: ErrorCode.NETWORK_ERROR as string,
   calls: [] as string[],
+  /** 每次 load IPC 的选项快照（meta / localTrack / context 等） */
+  opts: [] as Array<{ meta?: Track; localTrack?: Track; context?: unknown }>,
 };
 vi.stubGlobal("window", {
   api: {
     player: {
-      load: (source: string, opts: { meta?: Track }) => {
+      load: (source: string, opts: { meta?: Track; localTrack?: Track; context?: unknown }) => {
         windowApi.calls.push(source);
-        void opts;
+        windowApi.opts.push(opts);
         const ok = windowApi.onCall ? windowApi.onCall(source) : windowApi.succeed;
         return Promise.resolve(
           ok
@@ -182,6 +201,7 @@ beforeEach(() => {
   windowApi.onCall = null;
   windowApi.errorCode = ErrorCode.NETWORK_ERROR;
   windowApi.calls = [];
+  windowApi.opts = [];
   mocks.playerLoad.mockReset();
   mocks.resolve.mockReset();
   mocks.handleError.mockReset();
@@ -248,5 +268,184 @@ describe("在线歌曲加载失败时的换源行为", () => {
     // 只有一个官方源：不应超过 2 次（1 次正常 + 1 次预载重解析）
     expect(windowApi.calls.length).toBeLessThanOrEqual(2);
     expect(mocks.handleError).toHaveBeenCalled();
+  });
+});
+
+describe("在线曲命中本地同曲音源", () => {
+  /** 在线测试曲 */
+  const online: Track = { ...mocks.track, id: "online-1", title: "在线标题" } as Track;
+  /** 解析命中的本地同曲 */
+  const localHit: Track = {
+    id: "local-match",
+    source: "local",
+    title: "本地同曲",
+    artists: [],
+    duration: 210_000,
+    path: "D:/music/same.flac",
+  } as Track;
+
+  beforeEach(() => {
+    mocks.status.currentTrack = online;
+    mocks.status.currentPlaybackContext = undefined;
+    // media.track 指向上一首，playFrom 才会真正加载队列里的在线曲
+    mocks.media.track = { ...mocks.track, id: "previous" };
+    mocks.resolve.mockReset();
+    windowApi.succeed = true;
+    windowApi.onCall = null;
+    windowApi.errorCode = ErrorCode.NETWORK_ERROR;
+    windowApi.calls = [];
+    windowApi.opts = [];
+  });
+
+  it("命中本地低质量文件：一次解析成功，保持在线身份与上下文不换源", async () => {
+    const context: PlaybackContext = {
+      originId: "playlist-1",
+      originType: "playlist",
+      originName: "歌单",
+    };
+    mocks.status.currentPlaybackContext = context;
+    mocks.resolve.mockImplementation(() =>
+      Promise.resolve({
+        source: "D:/music/same.flac",
+        fromCache: false,
+        provider: "local",
+        localTrack: localHit,
+      }),
+    );
+    await playFrom([online], 0);
+    // 本地命中不受音质目标限制：成功即不再解析、不换源
+    expect(mocks.resolve).toHaveBeenCalledTimes(1);
+    expect(windowApi.calls).toEqual(["D:/music/same.flac"]);
+    const opts = windowApi.opts[0]!;
+    // 在线身份保持：meta 仍是在线曲目，本地文件只作为音源
+    expect(opts.meta?.id).toBe(online.id);
+    expect(opts.meta?.title).toBe(online.title);
+    expect(opts.meta?.source).toBe("netease");
+    expect(opts.context).toBe(context);
+    expect(mocks.media.track?.id).toBe(online.id);
+    expect(mocks.media.track?.source).toBe("netease");
+    const { toast } = await import("@/composables/useToast");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("本地同曲加载失败：二次解析携带 skipLocalMatch，在线兜底保持在线身份", async () => {
+    const onlineSource = {
+      source: "https://music/online-fallback",
+      fromCache: false,
+      provider: "official",
+    };
+    mocks.resolve.mockImplementation((_track: Track, options?: { skipLocalMatch?: boolean }) =>
+      options?.skipLocalMatch
+        ? Promise.resolve(onlineSource)
+        : Promise.resolve({
+            source: "D:/music/same.flac",
+            fromCache: false,
+            provider: "local",
+            localTrack: localHit,
+          }),
+    );
+    // 本地文件解码失败，在线直链成功
+    windowApi.onCall = (src: string) => src.startsWith("https://");
+    windowApi.errorCode = ErrorCode.FILE_DECODE_ERROR;
+    await playFrom([online], 0);
+    expect(mocks.resolve.mock.calls[0]?.[1]).toMatchObject({ skipLocalMatch: false });
+    expect(mocks.resolve.mock.calls[1]?.[1]).toMatchObject({ skipLocalMatch: true });
+    expect(windowApi.calls).toEqual(["D:/music/same.flac", "https://music/online-fallback"]);
+    expect(mocks.media.track?.id).toBe(online.id);
+    expect(mocks.media.track?.title).toBe(online.title);
+    expect(mocks.media.track?.source).toBe("netease");
+    expect(mocks.handleError).not.toHaveBeenCalled();
+  });
+
+  it("本地 CUE 分轨命中：load 携带 localTrack，在线 meta 不带 cue 字段", async () => {
+    const cueHit: Track = {
+      ...localHit,
+      cuePath: "D:/music/same.cue",
+      cueAudioPath: "D:/music/same.flac",
+      cueStartMs: 120_000,
+      cueEndMs: 250_000,
+    } as Track;
+    mocks.resolve.mockImplementation(() =>
+      Promise.resolve({
+        source: "D:/music/same.flac",
+        fromCache: false,
+        provider: "local",
+        localTrack: cueHit,
+      }),
+    );
+    await playFrom([online], 0);
+    const opts = windowApi.opts[0]!;
+    // CUE 元数据只通过 localTrack 传递
+    expect(opts.localTrack).toBe(cueHit);
+    expect(opts.localTrack?.cuePath).toBe("D:/music/same.cue");
+    expect(opts.localTrack?.cueStartMs).toBe(120_000);
+    expect(opts.localTrack?.cueEndMs).toBe(250_000);
+    // 在线曲目本体不携带任何 cue 字段
+    expect(opts.meta?.id).toBe(online.id);
+    expect(opts.meta?.cuePath).toBeUndefined();
+    expect(opts.meta?.cueAudioPath).toBeUndefined();
+    expect(opts.meta?.cueStartMs).toBeUndefined();
+    expect(opts.meta?.cueEndMs).toBeUndefined();
+  });
+
+  it("切歌后上一曲本地命中不串入下一曲的手动恢复", async () => {
+    /** 曲 A：本地同曲命中并成功 */
+    const localA: Track = {
+      id: "local-a",
+      source: "local",
+      title: "A 本地同曲",
+      artists: [],
+      duration: 200_000,
+      path: "D:/music/a.flac",
+    } as Track;
+    const trackA: Track = { ...online, id: "song-a", title: "在线 A" } as Track;
+    /** 曲 B：在线官方源加载失败 */
+    const trackB: Track = { ...online, id: "song-b", title: "在线 B" } as Track;
+    mocks.resolve
+      .mockReset()
+      .mockImplementation(
+        (track: Track, options?: { skipLocalMatch?: boolean; skipOfficialOnline?: boolean }) => {
+          if (track.id === trackA.id && !options?.skipLocalMatch) {
+            return Promise.resolve({
+              source: "D:/music/a.flac",
+              fromCache: false,
+              provider: "local",
+              localTrack: localA,
+            });
+          }
+          if (track.id === trackB.id && !options?.skipOfficialOnline) {
+            return Promise.resolve({
+              source: "https://music/b",
+              fromCache: false,
+              provider: "official",
+            });
+          }
+          return Promise.resolve(null);
+        },
+      );
+    // A 本地文件可播；B 官方直链设备级失败（非可兜底错误，不触发自动跳曲）
+    windowApi.onCall = (src: string) => src !== "https://music/b";
+    windowApi.errorCode = ErrorCode.DEVICE_NOT_FOUND;
+    const { reloadCurrentTrack } = await import("./index");
+    const { toast } = await import("@/composables/useToast");
+    // A：本地命中成功，loadedLocalTrack / currentSource 记录 A
+    mocks.status.currentTrack = trackA;
+    await playFrom([trackA], 0);
+    expect(windowApi.calls).toEqual(["D:/music/a.flac"]);
+    // B：官方直链设备失败，保持手动 UI 不自动跳曲
+    mocks.status.currentTrack = trackB;
+    await playFrom([trackB], 0);
+    expect(mocks.handleError).toHaveBeenCalledExactlyOnceWith(ErrorCode.DEVICE_NOT_FOUND);
+    expect(mocks.status.currentSource).toBeNull();
+    // B 手动显式重载再失败：不得把 A 的本地路径 / localTrack 当作 B 的恢复音源
+    expect(await reloadCurrentTrack(true, true)).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith("quality.playback.targetUnavailable");
+    expect(windowApi.calls).toEqual(["D:/music/a.flac", "https://music/b", "https://music/b"]);
+    // B 的任何一次 load 都不携带 A 的 localTrack，也不回载 A 音频
+    const leaked = windowApi.opts.some(
+      (opts) => opts.meta?.id === trackB.id && (opts.localTrack || opts.meta?.path),
+    );
+    expect(leaked).toBe(false);
+    expect(mocks.status.currentSource).toBeNull();
   });
 });

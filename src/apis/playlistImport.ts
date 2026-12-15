@@ -1,7 +1,7 @@
 /**
  * 歌单链接导入：解析各平台分享链接 / 纯 ID，拉取元数据与全部曲目
  *
- * 支持：网易云（含 163cn.tv 短链）、QQ音乐、酷狗（specialid）、酷我；咪咕歌单接口已下线，仅支持纯 ID 时报错
+ * 支持：网易云（含 163cn.tv 短链）、QQ音乐、酷狗（specialid）、酷我；咪咕支持纯 ID 导入
  */
 
 import type { Playlist, Track } from "@shared/types/player";
@@ -10,6 +10,7 @@ import * as netease from "./playlist/netease";
 import * as qqmusic from "./playlist/qqmusic";
 import * as kugou from "./playlist/kugou";
 import * as kuwo from "./playlist/kuwo";
+import { fetchMiguPlaylist } from "./playlist/migu";
 
 /** 解析结果：平台 + 歌单 ID */
 export interface ParsedPlaylistLink {
@@ -22,7 +23,7 @@ const NETEASE_PATTERNS = [
   /music\.163\.com\/playlist\/(\d+)/i,
 ];
 const QQ_PATTERNS = [
-  /y\.qq\.com\/n\/ryqq\/playlist\/([0-9A-Za-z]+)/i,
+  /y\.qq\.com\/n\/ryqq(?:_v2)?\/playlist\/([0-9A-Za-z]+)/i,
   /i\.y\.qq\.com\/[^]*?[?&]id=(\d+)/i,
 ];
 const KUGOU_PATTERNS = [/kugou\.com\/(?:yy\/special\/single|special)\/(\d+)/i];
@@ -84,7 +85,7 @@ export const fetchRemotePlaylist = async (
   if (platform === "qqmusic") return qqmusic.fetchQQMusicPlaylist(id, "导入的歌单");
   if (platform === "kugou") return kugou.fetchKugouPlaylist(id, "导入的歌单");
   if (platform === "kuwo") return kuwo.fetchKuwoPlaylist(id, "导入的歌单");
-  if (platform === "migu") throw new Error("咪咕歌单接口已下线，暂不支持导入");
+  if (platform === "migu") return fetchMiguPlaylist(id, "导入的歌单");
   throw new Error(`平台不支持: ${platform}`);
 };
 

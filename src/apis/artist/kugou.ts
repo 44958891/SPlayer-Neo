@@ -14,6 +14,8 @@ interface KGArtistDetailResponse {
   artist?: KGArtistItem & { intro?: string; avatar?: string };
   songs?: KGSong[];
   albums?: KGAlbumItem[];
+  songsMore?: boolean;
+  albumsMore?: boolean;
 }
 
 /**
@@ -42,5 +44,24 @@ export const fetchKugouArtist = async (
     albums,
     trackCount: body.artist?.songCount ?? tracks.length,
     albumCount: body.artist?.albumCount ?? albums.length,
+    songsMore: body.songsMore ?? tracks.length >= 50,
+    albumsMore: body.albumsMore ?? albums.length >= 50,
+  };
+};
+
+/** 获取酷狗歌手下一页曲目与专辑
+ * @param id - 歌手 ID
+ * @param page - 从 1 开始的页码
+ */
+export const fetchKugouArtistPage = async (id: string, page: number) => {
+  const body = await kgApi.artist<KGArtistDetailResponse>({ id, page });
+  if (body.code !== 200) throw new Error(body.message || `KG 歌手请求失败: ${body.code}`);
+  const tracks = kgSongsToTracks(body.songs);
+  const albums = (body.albums ?? []).map(kgAlbumToCoverItem);
+  return {
+    tracks,
+    albums,
+    songsMore: body.songsMore ?? tracks.length >= 50,
+    albumsMore: body.albumsMore ?? albums.length >= 50,
   };
 };

@@ -7,6 +7,7 @@ import { toast } from "@/composables/useToast";
 import { loadArtist as loadArtistService } from "@/services/artistLoader";
 import { fetchArtistSongs } from "@/apis/artist/netease";
 import { fetchQQMusicArtistSongs } from "@/apis/artist/qqmusic";
+import { fetchKugouArtistPage } from "@/apis/artist/kugou";
 import { navigateToAlbum } from "@/utils/navigate";
 import SongList from "@/components/list/SongList.vue";
 import { formatTime } from "@/utils/time";
@@ -48,6 +49,8 @@ let loadAbort: AbortController | null = null;
 /** 是否还有更多 */
 const hasMoreSongs = ref(false);
 const loadingMore = ref(false);
+const kugouPage = ref(1);
+const hasMoreAlbums = ref(false);
 
 /** 在线头像未到位时，用任一曲目的封面顶替 */
 const fallbackTrackCover = computed(() => artist.value?.tracks.find((t) => t.cover)?.cover);
@@ -73,6 +76,9 @@ const loadArtist = async (): Promise<void> => {
   loading.value = true;
   error.value = "";
   hasMoreSongs.value = false;
+  hasMoreAlbums.value = false;
+  loadingMore.value = false;
+  kugouPage.value = 1;
 
   try {
     await loadArtistService(source, id, {
@@ -82,10 +88,12 @@ const loadArtist = async (): Promise<void> => {
       onUpdate: (next) => {
         if (myAbort.signal.aborted) return;
         artist.value = next;
+        hasMoreAlbums.value = source === "kugou" && next?.albumsMore === true;
         if (
           next &&
           ((source === "netease" && next.tracks.length >= 50) ||
-            (source === "qqmusic" && next.tracks.length < next.trackCount))
+            (source === "qqmusic" && next.tracks.length < next.trackCount) ||
+            (source === "kugou" && next.songsMore === true))
         ) {
           hasMoreSongs.value = true;
         }
@@ -102,15 +110,39 @@ const loadArtist = async (): Promise<void> => {
 /** 触底加载 */
 const onReachBottom = async (): Promise<void> => {
   if (
-    (source !== "netease" && source !== "qqmusic") ||
-    !hasMoreSongs.value ||
+    (source !== "netease" && source !== "qqmusic" && source !== "kugou") ||
+    !(hasMoreSongs.value || (source === "kugou" && hasMoreAlbums.value)) ||
     loadingMore.value ||
     !artist.value
   )
     return;
   const current = artist.value;
+  const signal = loadAbort?.signal;
   loadingMore.value = true;
   try {
+    if (source === "kugou") {
+      const result = await fetchKugouArtistPage(current.id, kugouPage.value + 1);
+      if (signal?.aborted || artist.value !== current) return;
+      const ids = new Set(current.tracks.map((track) => track.id));
+      const albumIds = new Set(current.albums.map((album) => album.id));
+      const tracks = result.tracks.filter((track) => !ids.has(track.id));
+      const albums = result.albums.filter((album) => !albumIds.has(album.id));
+      if (
+        (hasMoreSongs.value && result.songsMore && !tracks.length) ||
+        (hasMoreAlbums.value && result.albumsMore && !albums.length)
+      ) {
+        throw new Error(t("artist.paginationStalled"));
+      }
+      artist.value = {
+        ...current,
+        tracks: [...current.tracks, ...tracks],
+        albums: [...current.albums, ...albums],
+      };
+      kugouPage.value += 1;
+      hasMoreSongs.value = result.songsMore;
+      hasMoreAlbums.value = result.albumsMore;
+      return;
+    }
     const { tracks, more } =
       source === "qqmusic"
         ? await fetchQQMusicArtistSongs(decodeURIComponent(id), current.tracks.length)
@@ -126,8 +158,10 @@ const onReachBottom = async (): Promise<void> => {
       trackCount: source === "qqmusic" ? current.trackCount : current.tracks.length + tracks.length,
     };
     hasMoreSongs.value = more;
+  } catch (err) {
+    if (!signal?.aborted) toast.error(err instanceof Error ? err.message : String(err));
   } finally {
-    loadingMore.value = false;
+    if (!signal?.aborted) loadingMore.value = false;
   }
 };
 
@@ -378,7 +412,7 @@ const albumItems = computed<CoverItem[]>(() => {
             />
           </div>
           <!-- 专辑网格 -->
-          <div v-else-if="activeTab === 'albums'" key="albums" class="flex-1 min-h-0">
+          <div v-else-if="activeTab === 'albums'" key="albums" class="flex-1 min-h-0 flex flex-col">
             <CoverList
               :items="albumItems"
               :padding-x="20"
@@ -393,6 +427,14 @@ const albumItems = computed<CoverItem[]>(() => {
                   })
               "
             />
+            <SButton
+              v-if="hasMoreAlbums"
+              class="mx-auto my-3 shrink-0"
+              :loading="loadingMore"
+              @click="onReachBottom"
+            >
+              {{ t("artist.loadMoreAlbums") }}
+            </SButton>
           </div>
         </Transition>
       </div>

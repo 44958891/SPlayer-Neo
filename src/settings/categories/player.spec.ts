@@ -70,38 +70,29 @@ describe("开启预载的缓存确认", () => {
     mocks.setSystem.mockResolvedValue(undefined);
   });
 
-  for (const confirmed of [false, true]) {
-    it(confirmed ? "确认后开启预载及两项缓存" : "取消后不改变预载和缓存设置", async () => {
-      mocks.confirm.mockResolvedValue(confirmed);
-      const wrapper = mount(SettingsItem, {
-        props: { item },
-        global: {
-          plugins: [
-            createI18n({ legacy: false, locale: "zh-CN", missingWarn: false, fallbackWarn: false }),
-          ],
-          stubs: { SSwitch: Switch },
-        },
-      });
-      await wrapper.get("button").trigger("click");
-      await flushPromises();
-      expect(mocks.confirm).toHaveBeenCalledOnce();
-      expect(mocks.enabled).toBe(confirmed);
-      if (confirmed) {
-        expect(mocks.setSystem.mock.calls).toEqual([
-          ["cache.songCache.enabled", true],
-          ["cache.songCache.cacheStreaming", true],
-        ]);
-      } else {
-        expect(mocks.setSystem).not.toHaveBeenCalled();
-      }
-      wrapper.unmount();
+  it("开启普通预载不确认也不改缓存开关", async () => {
+    const wrapper = mount(SettingsItem, {
+      props: { item },
+      global: {
+        plugins: [
+          createI18n({ legacy: false, locale: "zh-CN", missingWarn: false, fallbackWarn: false }),
+        ],
+        stubs: { SSwitch: Switch },
+      },
     });
-  }
+    await wrapper.get("button").trigger("click");
+    await flushPromises();
+    expect(mocks.enabled).toBe(true);
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(mocks.setSystem).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
 
-  it("两项缓存已经开启时无需再次确认", () => {
-    mocks.cache = { enabled: true, cacheStreaming: true };
-    expect(item.confirm!.when!(true)).toBe(false);
-    expect(item.confirm!.when!(false)).toBe(false);
+  it("关闭预载同时关闭交叉过渡", async () => {
+    mocks.player.transitionMode = "crossfade";
+    await item.action!(false);
+    expect(mocks.player.transitionMode).toBe("none");
+    expect(mocks.setSystem).not.toHaveBeenCalled();
   });
 });
 

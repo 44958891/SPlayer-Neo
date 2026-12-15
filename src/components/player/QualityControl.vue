@@ -16,6 +16,7 @@ import {
   canPlayQualityOption,
   collectQualityCapabilities,
   findPlatformQuality,
+  getPlaybackQualityPreference,
   platformOf,
   resolvePlatformQuality,
 } from "@/utils/platformQuality";
@@ -59,14 +60,12 @@ const capabilities = computed(() =>
     : { hasPlugin: false, hasUndeclaredPlugin: false, declared: false },
 );
 
-/** 当前生效的选择（旧通用偏好映射到本平台具体档位） */
+/** 当前生效的选择：本平台独立偏好；未配置平台按 HQ 缺省映射目录档位 */
 const currentSelection = computed(() => {
   const current = platform.value;
   if (!current) return "";
-  return (
-    resolvePlatformQuality(current, settings.player.songLevel, settings.player.songQualitySelection)
-      ?.id ?? ""
-  );
+  const preference = getPlaybackQualityPreference(settings.player, current);
+  return resolvePlatformQuality(current, preference.level, preference.selection)?.id ?? "";
 });
 
 /** 本次播放的请求与实际对照；详情未加载时为空，不产生警示 */
@@ -98,17 +97,20 @@ const qualityOptions = computed<SSelectOption[]>(() => {
 const chipBase =
   "inline-flex min-w-9 shrink-0 items-center justify-center px-2 py-1 leading-none rounded-md border border-solid text-xs";
 
-/** 切换音质：同时记录通用档位与平台具体选择，并跳过下载/缓存重载 */
+/** 切换音质：只写当前平台的独立偏好 {level, selection}，不影响其他平台与下载配置 */
 const onQualityChange = (value: string | number | boolean): void => {
   const current = platform.value;
-  const option = current ? findPlatformQuality(String(value), current) : undefined;
+  if (!current) return;
+  const option = findPlatformQuality(String(value), current);
   if (!option) return;
   if (!canPlayQualityOption(option, capabilities.value)) {
     toast.warning(t("quality.selection.unsupported"));
     return;
   }
-  settings.player.songLevel = option.level;
-  settings.player.songQualitySelection = option.id;
+  (settings.player.qualityByPlatform ??= {})[current] = {
+    level: option.level,
+    selection: option.id,
+  };
   void player.reloadCurrentTrack(undefined, true);
 };
 </script>
@@ -152,6 +154,7 @@ const onQualityChange = (value: string | number | boolean): void => {
           ·
           {{ requestedLabel || t("quality.playback.targetUnavailable") }}
         </div>
+        <div>{{ t("quality.selection.perPlatformHint") }}</div>
         {{ t("quality.selection.switchHint") }}
       </div>
     </template>

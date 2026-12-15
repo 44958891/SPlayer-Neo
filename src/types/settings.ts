@@ -4,7 +4,7 @@ import type { Platform } from "@shared/types/platform";
 import type { TransitionPreference } from "@shared/types/player";
 import { ALL_PLATFORMS } from "@shared/types/platform";
 import type { CjkTransformMode } from "@shared/types/opencc";
-import type { QualityLevel } from "@/utils/quality";
+import type { PlaybackQualityPreferences } from "@shared/utils/playbackQualityPreferences";
 
 /** 播放器背景类型 */
 export type PlayerBgType = "blur" | "solid" | "animation";
@@ -254,10 +254,8 @@ export interface PlayerSettings {
   spectrumBarWidth: number;
   /** 是否反转频谱方向（启用后低频位于频谱两端） */
   reverseSpectrum: boolean;
-  /** 在线歌曲音质偏好；实际可用级别取决于账号权限 */
-  songLevel: QualityLevel;
-  /** 上次选择的具体平台档位，跨平台时按相同音质意图映射 */
-  songQualitySelection?: string;
+  /** 各在线平台独立的播放音质偏好；未配置的平台读取 HQ 缺省，下载目标不受影响 */
+  qualityByPlatform: PlaybackQualityPreferences;
   /** 允许完整音源不可用时播放试听片段 */
   allowTrialPlay: boolean;
   /** 时间显示格式 */

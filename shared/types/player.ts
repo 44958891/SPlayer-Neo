@@ -224,6 +224,13 @@ export interface LoadOptions {
   meta?: Track;
   /** 本次播放的来源上下文 */
   context?: PlaybackContext;
+  /**
+   * 本轮已命中的本地文件元数据（在线同曲直读本地文件时由渲染层下发）
+   * 仅当 source 为 local 且其 path/cueAudioPath 与本次音源一致时主进程才采信；
+   * 不取代 meta：在线歌曲的标题/ID/来源/上下文仍以 meta 为权威，
+   * CUE 分轨范围只从校验通过的 localTrack 读取，远程 URL 一律不套用 CUE
+   */
+  localTrack?: Track;
   /** 本次解析得到的音源依据，不复用队列里上一次播放的来源 */
   qualityProvenance?: QualityProvenance;
   /** 本次选择的具体目标，与实际来源声明分开保存 */

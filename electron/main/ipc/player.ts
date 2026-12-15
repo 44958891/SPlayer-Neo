@@ -5,7 +5,7 @@ import {
   setCurrentTransitionRange,
   getTransitionEndMs,
 } from "@main/services/playerPreload";
-import { extname } from "node:path";
+import { extname, isAbsolute, win32 } from "node:path";
 import { app, ipcMain, powerMonitor } from "electron";
 import { sendToMain } from "@main/utils/broadcast";
 import { readFileAutoEncoding } from "@main/utils/encoding";
@@ -55,6 +55,7 @@ import type {
   RepeatMode,
   ShuffleMode,
   PlayerState,
+  Track,
   TransitionPreference,
 } from "@shared/types/player";
 import type { MediaEvent } from "@main/services/media";
@@ -71,12 +72,82 @@ interface CueRange {
 /** 当前加载的 CUE 分轨范围 */
 let activeCueRange: CueRange | null = null;
 
-/** 从 Track 元数据提取 CUE 分轨范围 */
+/**
+ * 从 Track 元数据提取 CUE 分轨范围
+ * 只接受有限数值且起点非负的范围，避免 NaN/Infinity/负值进入原生 seek
+ * @param track - 携带 CUE 字段的曲目元数据
+ * @returns 有效的分轨范围，缺失或非法时返回 null
+ */
 const cueRangeFromTrack = (track: LoadOptions["meta"] | null | undefined): CueRange | null => {
   const start = track?.cueStartMs;
   const end = track?.cueEndMs;
-  if (start == null || end == null || end <= start) return null;
+  if (
+    start == null ||
+    end == null ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end <= start
+  ) {
+    return null;
+  }
   return { startMs: start, durationMs: end - start };
+};
+
+/**
+ * 判断音源是否为本地文件绝对路径
+ * 同时接受 POSIX 绝对路径与 Windows 盘符/UNC 路径（测试与运行环境可能跨平台）；
+ * http/ftp/streaming/file URI 及自定义协议、相对路径一律按远程或无效处理
+ * @param source - 本次实际加载的音源
+ * @returns 是否可当作本地文件路径采信
+ */
+const isLocalAudioPath = (source: string): boolean =>
+  isAbsolute(source) || win32.isAbsolute(source);
+
+/**
+ * 本地路径归一化比较，Windows 忽略分隔符与大小写差异
+ * @param a - 待比较路径
+ * @param b - 待比较路径
+ * @returns 归一化后是否指向同一路径
+ */
+const sameLocalPath = (a: string, b: string): boolean => {
+  const normalize = (p: string) => p.replace(/\\/g, "/");
+  return process.platform === "win32"
+    ? normalize(a).toLowerCase() === normalize(b).toLowerCase()
+    : normalize(a) === normalize(b);
+};
+
+/**
+ * 校验渲染层下发的本轮本地命中曲目
+ * 仅当其声明为本地源，且 path/cueAudioPath 与本次实际音源一致时才采信；
+ * 在线权威 meta 不受影响，远程 URL 一律拒绝套用本地 CUE 信息
+ * @param source - 本次实际加载的音源路径
+ * @param options - player:load / transitionPrepared 参数
+ * @returns 校验通过的本地曲目；缺失、来源非本地或路径不符时返回 null
+ */
+const resolveLocalPlaybackTrack = (source: string, options: LoadOptions): Track | null => {
+  const local = options.localTrack;
+  if (!local || local.source !== "local") return null;
+  if (!isLocalAudioPath(source)) return null;
+  const matched =
+    (local.cueAudioPath != null && sameLocalPath(source, local.cueAudioPath)) ||
+    (local.path != null && sameLocalPath(source, local.path));
+  return matched ? local : null;
+};
+
+/**
+ * 解析本次加载生效的 CUE 分轨范围
+ * 优先采信校验通过的 localTrack，其次保留本地队列 meta 的原有行为；
+ * 远程 URL 一律不套用 CUE 范围
+ * @param source - 本次实际加载的音源路径
+ * @param options - player:load / transitionPrepared 参数
+ * @returns 生效的 CUE 范围，无分轨时返回 null
+ */
+const cueRangeForLoad = (source: string, options: LoadOptions): CueRange | null => {
+  const local = resolveLocalPlaybackTrack(source, options);
+  if (local) return cueRangeFromTrack(local);
+  if (!isLocalAudioPath(source)) return null;
+  return cueRangeFromTrack(options.meta);
 };
 
 /** 引擎绝对时间转换为当前曲目展示时间 */
@@ -304,9 +375,19 @@ const completeTrackLoad = async (
   seq: number,
 ) => {
   const authoritative = options.meta ?? null;
+  const localTrack = resolveLocalPlaybackTrack(source, options);
   let qualityProvenance = validateQualityProvenance(options.qualityProvenance);
   let playbackSource = validatePlaybackSourceInfo(options.playbackSource);
-  if (authoritative?.source === "local") {
+  if (localTrack) {
+    // 在线同曲直读本地文件：播放方式与档位只依据真实文件重新确认，在线身份保持权威
+    const knownFile = !localTrack.cuePath
+      ? await (
+          await import("@main/services/downloadManager")
+        ).lookupDownloadedFileInfoByPath(source)
+      : null;
+    qualityProvenance = validateQualityProvenance(knownFile?.qualityProvenance);
+    playbackSource = createPlaybackSourceInfo("local", qualityProvenance);
+  } else if (authoritative?.source === "local") {
     // 本地队列中的来源可能已过期，必须按当前文件重新匹配下载记录
     const knownFile = !authoritative.cuePath
       ? await (
@@ -380,8 +461,12 @@ const completeTrackLoad = async (
     codec: meta.codec,
   };
   const selection = findPlatformQuality(options.qualitySelection);
+  // 本地直读（localTrack 命中）显示真实解码文件的档位，不按在线音质目标校验
   const playbackQuality =
-    selection && authoritative?.source !== "local" && authoritative?.source !== "streaming"
+    selection &&
+    !localTrack &&
+    authoritative?.source !== "local" &&
+    authoritative?.source !== "streaming"
       ? assessPlaybackQuality({
           selection: selection.id,
           source: qualityProvenance?.provider ?? "cache",
@@ -455,12 +540,17 @@ export const registerPlayerIpc = (): void => {
         );
         const remainingSeconds =
           Math.max(0, endMs - toMs(current.getPosition())) / 1000 / current.getSpeed();
+        // 交接目标为本地命中文件时，CUE 结束边界只从校验通过的 localTrack 读取
+        const cueTrack =
+          resolveLocalPlaybackTrack(source, options) ??
+          (isLocalAudioPath(source) ? options.meta : null);
+        const cueEndMs = cueTrack?.cueEndMs;
         const meta = await current.transitionToPrepared(
           id,
           source,
           remainingSeconds,
           preference,
-          options.meta?.cueEndMs == null ? undefined : options.meta.cueEndMs / 1000,
+          cueEndMs == null ? undefined : cueEndMs / 1000,
           endMs / 1000,
         );
         if (seq !== loadSeq || current !== getPlayer()) return { success: false };
@@ -468,7 +558,7 @@ export const registerPlayerIpc = (): void => {
           playerLog.info("交叉过渡未启动，等待正常切歌");
           return { success: false };
         }
-        activeCueRange = cueRangeFromTrack(options.meta);
+        activeCueRange = cueRangeForLoad(source, options);
         streamingServerId =
           options.meta?.source === "streaming" ? options.meta.serverId : undefined;
         void streamingPlayback.stopStreamingPlayback();
@@ -531,7 +621,8 @@ export const registerPlayerIpc = (): void => {
     cancelPendingReinit();
     const autoPlay = options.autoPlay ?? true;
     const authoritative = options.meta ?? null;
-    const cueRange = cueRangeFromTrack(authoritative);
+    // CUE 范围优先采信本轮校验通过的本地命中曲目，本地队列 meta 行为保持不变
+    const cueRange = cueRangeForLoad(source, options);
     activeCueRange = cueRange;
     setCurrentTransitionRange();
     const seq = ++loadSeq;

@@ -66,8 +66,8 @@ vi.mock("@/stores/settings", () => ({
     player: {
       transitionMode: "off",
       transitionPreference: "standard",
-      songLevel: "hq",
-      songQualitySelection: undefined,
+      // 各平台独立播放音质偏好；未配置平台由真实 helper 读 HQ 缺省
+      qualityByPlatform: {},
     },
   }),
 }));

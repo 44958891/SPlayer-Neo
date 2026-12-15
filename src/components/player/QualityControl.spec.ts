@@ -6,7 +6,13 @@ import type { QualityProvenance } from "@shared/types/quality";
 import { vTooltip } from "@/directives/tooltip";
 import i18n from "@/i18n";
 import { useMediaStore } from "@/stores/media";
-import { qualityBadgeText, qualityLevelLabel, resolveQualityBadgeView } from "@/utils/qualityBadge";
+import { useSettingsStore } from "@/stores/settings";
+import {
+  qualityBadgeText,
+  qualityLevelLabel,
+  qualitySelectionLabel,
+  resolveQualityBadgeView,
+} from "@/utils/qualityBadge";
 import QualityControl from "./QualityControl.vue";
 
 // 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
@@ -18,7 +24,9 @@ vi.mock("@/stores/settings", async () => {
   return {
     useSettingsStore: defineStore("settings", {
       state: () => ({
-        player: { songLevel: "hi-res", songQualitySelection: "netease:hires" },
+        player: {
+          qualityByPlatform: { netease: { level: "hi-res", selection: "netease:hires" } },
+        },
         lyric: { cjkTransform: "none" },
       }),
     }),
@@ -124,5 +132,24 @@ describe("QualityControl 实际与请求对照", () => {
       state: "met",
     });
     expect(met.find(".text-amber-500").exists()).toBe(false);
+  });
+
+  it("各平台偏好独立读取：改写当前平台条目即时反映请求目标", async () => {
+    const wrapper = await mountControl();
+    const settings = useSettingsStore();
+    expect(wrapper.text()).toContain(qualitySelectionLabel("netease:hires", "netease"));
+    settings.player.qualityByPlatform = {
+      netease: { level: "lossless", selection: "netease:lossless" },
+    };
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain(qualitySelectionLabel("netease:lossless", "netease"));
+  });
+
+  it("平台未配置时按 HQ 缺省映射菜单项，不读旧全局字段", async () => {
+    const wrapper = await mountControl();
+    const settings = useSettingsStore();
+    settings.player.qualityByPlatform = {};
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain(qualitySelectionLabel("netease:exhigh", "netease"));
   });
 });

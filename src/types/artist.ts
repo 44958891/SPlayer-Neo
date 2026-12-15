@@ -35,4 +35,7 @@ export interface ArtistProfile {
   trackCount: number;
   /** 专辑数量 */
   albumCount: number;
+  /** 分页服务确认是否仍有后续数据 */
+  songsMore?: boolean;
+  albumsMore?: boolean;
 }

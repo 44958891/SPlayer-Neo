@@ -63,9 +63,22 @@ describe("咪咕歌单详情完整分页", () => {
             },
           },
     );
-    const result = await fetchMiguPlaylist("real-id", "fallback");
-    expect(result.tracks).toHaveLength(50);
+    await expect(fetchMiguPlaylist("real-id", "fallback")).rejects.toThrow("未完整加载");
     expect(mocks.call.mock.calls.filter(([name]) => name === "playlist_songs")).toHaveLength(2);
+  });
+
+  it("提前短页或空页与声明总数不符时拒绝导入", async () => {
+    for (const count of [0, 3]) {
+      mocks.call.mockImplementation(async (name: string) =>
+        name === "playlist"
+          ? { code: "000000", data: { title: "Playlist", musicNum: 100 } }
+          : {
+              code: "000000",
+              data: { totalCount: 100, songList: Array.from({ length: count }, (_, i) => song(i)) },
+            },
+      );
+      await expect(fetchMiguPlaylist("real-id", "fallback")).rejects.toThrow("未完整加载");
+    }
   });
 
   it("曲目分页业务错误明确失败，不把未完成列表当作完整歌单", async () => {
