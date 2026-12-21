@@ -2,6 +2,12 @@ import os from "os";
 import type { NeteaseScrobbleStatus } from "@shared/types/neteaseScrobble";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
+import type {
+  ArtistAvatarQueueRequest,
+  ArtistAvatarRecord,
+  ArtistAvatarSearchRequest,
+  KnownArtistIdentity,
+} from "@shared/types/artistAvatar";
 import type { ExternalApiStatus, McpStatus, TaskbarLyricSettings } from "@shared/types/settings";
 import type {
   PluginInfo,
@@ -344,6 +350,35 @@ const api = {
     // 预取歌手头像
     prefetchArtistAvatars: (artistNames: string[]) =>
       ipcRenderer.invoke("library:prefetchArtistAvatars", artistNames),
+    // 纯缓存查询歌手头像记录（零网络）
+    artistAvatarLookup: (names: string[]) =>
+      ipcRenderer.invoke("library:artistAvatarLookup", names),
+    // 批量入队解析（结果经事件逐条回）
+    artistAvatarQueue: (requests: ArtistAvatarQueueRequest[]) =>
+      ipcRenderer.invoke("library:artistAvatarQueue", requests),
+    // 取消未开始的队列项
+    artistAvatarCancelQueue: () => ipcRenderer.invoke("library:artistAvatarCancelQueue"),
+    // 解析单个歌手头像
+    artistAvatarResolve: (request: ArtistAvatarQueueRequest) =>
+      ipcRenderer.invoke("library:artistAvatarResolve", request),
+    // 强制刷新歌手头像
+    artistAvatarRefresh: (name: string, request?: ArtistAvatarQueueRequest) =>
+      ipcRenderer.invoke("library:artistAvatarRefresh", name, request),
+    // 搜索官方平台候选
+    artistAvatarGetCandidates: (request: ArtistAvatarSearchRequest) =>
+      ipcRenderer.invoke("library:artistAvatarGetCandidates", request),
+    // 应用平台候选并锁定（服务端按 platform+id 重取头像）
+    artistAvatarApplyCandidate: (name: string, candidate: KnownArtistIdentity) =>
+      ipcRenderer.invoke("library:artistAvatarApplyCandidate", name, candidate),
+    // 选择本地图片并锁定
+    artistAvatarPickLocal: (name: string) =>
+      ipcRenderer.invoke("library:artistAvatarPickLocal", name),
+    // 设置手动锁定
+    artistAvatarSetLocked: (name: string, locked: boolean) =>
+      ipcRenderer.invoke("library:artistAvatarSetLocked", name, locked),
+    // 订阅解析终态事件
+    onArtistAvatarResolved: (callback: (record: ArtistAvatarRecord) => void) =>
+      subscribe("library:artistAvatarResolved", callback),
     // 订阅扫描进度事件
     onScanProgress: (callback: (progress: unknown) => void) =>
       subscribe("library:scanProgress", callback),

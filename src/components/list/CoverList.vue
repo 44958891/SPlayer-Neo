@@ -58,12 +58,23 @@ const virtualPaddingBottom = computed(() =>
 const emit = defineEmits<{
   click: [item: CoverItem];
   reachBottom: [];
+  /** 卡片右键（歌手列表换头像等场景） */
+  contextmenu: [item: CoverItem];
+  /** 可见集合变化：虚拟模式按滚动位置估算，非虚拟模式为全量 */
+  visibleChange: [items: CoverItem[]];
 }>();
 
 const virtualListRef = ref<SVirtualListExposed | null>(null);
 const scrollEl = computed(() => virtualListRef.value?.scrollRef ?? null);
-const { width: scrollWidth } = useElementSize(scrollEl);
+const { width: scrollWidth, height: scrollViewportHeight } = useElementSize(scrollEl);
 let lastValidWidth = 0;
+
+/** 虚拟模式滚动位置，用于估算可见行区间 */
+const scrollTop = ref(0);
+
+const onListScroll = (event: Event): void => {
+  scrollTop.value = (event.target as HTMLElement).scrollTop;
+};
 
 /** 实际可用网格宽度 = scrollEl 内容宽度 − 左右 padding */
 const innerWidth = computed(() => {
@@ -118,6 +129,26 @@ const rows = computed<Row[]>(() => {
 });
 
 const getRowKey = (row: Row): string => row.id;
+
+/** 当前可见卡片：虚拟模式按滚动位置切行估算，非虚拟模式即全量 */
+const visibleItems = computed<CoverItem[]>(() => {
+  if (!props.virtual) return props.items;
+  const height = rowHeight.value;
+  if (height <= 0 || rows.value.length === 0) return [];
+  const first = Math.max(0, Math.floor(scrollTop.value / height));
+  const count = Math.ceil(scrollViewportHeight.value / height) + 1;
+  const start = Math.min(first, Math.max(0, rows.value.length - 1));
+  return rows.value.slice(start, start + count).flatMap((row) => row.items);
+});
+
+/** 可见集合变化时通知（可见优先解析/右键菜单宿主用） */
+watch(
+  visibleItems,
+  (items) => {
+    emit("visibleChange", items);
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -132,6 +163,7 @@ const getRowKey = (row: Row): string => row.id;
     :padding-top="paddingTop"
     :padding-bottom="virtualPaddingBottom"
     height="100%"
+    @scroll="onListScroll"
     @reach-bottom="emit('reachBottom')"
   >
     <template #footer>
@@ -168,6 +200,7 @@ const getRowKey = (row: Row): string => row.id;
           :fallback="fallback"
           :show-source="showSource"
           @click="emit('click', item)"
+          @contextmenu="emit('contextmenu', item)"
         />
       </div>
     </template>
@@ -191,6 +224,7 @@ const getRowKey = (row: Row): string => row.id;
       :fallback="fallback"
       :show-source="showSource"
       @click="emit('click', item)"
+      @contextmenu="emit('contextmenu', item)"
     />
   </div>
 </template>

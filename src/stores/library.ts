@@ -1,6 +1,7 @@
 import localforage from "localforage";
 import type { Track, Artist } from "@shared/types/player";
 import type { AlbumSummary, ArtistSummary, ScanProgress } from "@shared/types/library";
+import type { ArtistAvatarRecord } from "@shared/types/artistAvatar";
 import type { Collection } from "@/types/collection";
 import type { ArtistProfile, CoverItem } from "@/types/artist";
 import { buildFolderTree, countFolders } from "@/utils/folderTree";
@@ -21,8 +22,8 @@ export const useLibraryStore = defineStore("library", () => {
   const scanProgress = ref<ScanProgress | null>(null);
   /** 是否已初始化 */
   const initialized = ref(false);
-  /** 歌手头像缓存 */
-  const artistAvatars = shallowRef<Record<string, string>>({});
+  /** 歌手头像持久记录（key 为规范化歌手名） */
+  const artistAvatarRecords = shallowRef<Record<string, ArtistAvatarRecord>>({});
   /** 本地红心 id */
   const likedOrderedIds = shallowRef<string[]>([]);
   /** 本地红心 id 集合 */
@@ -58,6 +59,15 @@ export const useLibraryStore = defineStore("library", () => {
   /** 标准化歌手名 */
   const normalizeArtistName = (name: string): string => name.trim().toLowerCase();
 
+  /** 展示用头像映射：由持久记录派生，key 为规范化歌手名 */
+  const artistAvatars = computed<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const [key, record] of Object.entries(artistAvatarRecords.value)) {
+      if (record.avatar) out[key] = record.avatar;
+    }
+    return out;
+  });
+
   /**
    * 获取歌手头像
    * @param artistName 歌手名
@@ -69,33 +79,42 @@ export const useLibraryStore = defineStore("library", () => {
   };
 
   /**
-   * 设置歌手头像
+   * 获取歌手头像持久记录
    * @param artistName 歌手名
-   * @param avatar 歌手头像
    */
-  const setArtistAvatar = (artistName: string, avatar: string): void => {
+  const getArtistAvatarRecord = (artistName: string): ArtistAvatarRecord | undefined => {
     const key = normalizeArtistName(artistName);
-    if (!key || !avatar) return;
-    if (artistAvatars.value[key] === avatar) return;
-    artistAvatars.value = { ...artistAvatars.value, [key]: avatar };
+    if (!key) return;
+    return artistAvatarRecords.value[key];
   };
 
-  /** 批量预取头像 */
-  const loadArtistAvatars = async (): Promise<void> => {
+  /**
+   * 写入头像记录：只拒绝更旧代次；manual 竞态由 backend revision 权威裁决
+   * @param record 主进程推送的头像记录
+   */
+  const applyArtistAvatarRecord = (record: ArtistAvatarRecord): void => {
+    if (!record?.key) return;
+    const existing = artistAvatarRecords.value[record.key];
+    if (existing && record.revision < existing.revision) return;
+    // 同代次不允许 pending 状态回退已就绪记录，终态事件优先
+    if (
+      existing &&
+      record.revision === existing.revision &&
+      existing.status === "ready" &&
+      record.status === "pending"
+    ) {
+      return;
+    }
+    artistAvatarRecords.value = { ...artistAvatarRecords.value, [record.key]: record };
+  };
+
+  /** 只读快路径：批量查持久头像记录并写入 store（不发网络，不排队解析） */
+  const lookupArtistAvatars = async (): Promise<void> => {
     const list = await getArtistList();
-    const names = list
-      .filter((item) => !artistAvatars.value[normalizeArtistName(item.name)])
-      .map((item) => item.name);
-    if (!names.length) return;
-    const res = await window.api.library.prefetchArtistAvatars(names);
+    if (!list.length) return;
+    const res = await window.api.library.artistAvatarLookup(list.map((item) => item.name));
     if (!res.success || !res.data) return;
-    const patch: Record<string, string> = {};
-    for (const [key, avatar] of Object.entries(res.data)) {
-      if (avatar) patch[key] = avatar;
-    }
-    if (Object.keys(patch).length > 0) {
-      artistAvatars.value = { ...artistAvatars.value, ...patch };
-    }
+    for (const record of Object.values(res.data)) applyArtistAvatarRecord(record);
   };
 
   /** 将曲目写入 IndexedDB 缓存 */
@@ -126,8 +145,8 @@ export const useLibraryStore = defineStore("library", () => {
     }
     if (dirsRes.success && dirsRes.data) scanDirs.value = dirsRes.data;
     initialized.value = true;
-    // 预取歌手头像
-    loadArtistAvatars();
+    // 头像只做持久记录快路径，网络解析交给页面可见调度
+    lookupArtistAvatars();
   };
 
   /** 开始扫描 */
@@ -188,7 +207,7 @@ export const useLibraryStore = defineStore("library", () => {
     if (res.success && res.data) {
       tracks.value = res.data;
       cacheTracks(res.data);
-      loadArtistAvatars();
+      lookupArtistAvatars();
     }
   };
 
@@ -205,7 +224,7 @@ export const useLibraryStore = defineStore("library", () => {
           if (res.success && res.data) {
             tracks.value = res.data;
             cacheTracks(res.data);
-            loadArtistAvatars();
+            lookupArtistAvatars();
           }
         });
       } else if (data.phase === "error") {
@@ -342,6 +361,7 @@ export const useLibraryStore = defineStore("library", () => {
     scanProgress,
     initialized,
     artistAvatars,
+    artistAvatarRecords,
     likedOrderedIds,
     likedIdSet,
     isLiked,
@@ -356,8 +376,9 @@ export const useLibraryStore = defineStore("library", () => {
     deleteTracks,
     applyTrackUpdates,
     getArtistAvatar,
-    setArtistAvatar,
-    loadArtistAvatars,
+    getArtistAvatarRecord,
+    applyArtistAvatarRecord,
+    lookupArtistAvatars,
     getArtistList,
     getAlbumList,
     getAlbumCollection,

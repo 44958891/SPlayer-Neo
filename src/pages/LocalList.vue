@@ -3,15 +3,31 @@ defineOptions({ name: "LocalList" });
 
 import type { CoverItem } from "@/types/artist";
 import type { SSelectOption } from "@/components/ui/SSelect.vue";
+import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import type { AlbumSummary, ArtistSummary } from "@shared/types/library";
 import { useLibraryStore } from "@/stores/library";
 import CoverList from "@/components/list/CoverList.vue";
+import ArtistAvatarDialog from "@/components/library/ArtistAvatarDialog.vue";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
+import {
+  cancelQueue,
+  enqueueMissing,
+  lookupRecords,
+  prioritizeVisible,
+  refreshRecord,
+  setLocked,
+} from "@/services/artistAvatarResolver";
+import { toast } from "@/composables/useToast";
 import IconLucideUsers from "~icons/lucide/users";
 import IconLucideUserRound from "~icons/lucide/user-round";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
 import IconLucideArrowUpDown from "~icons/lucide/arrow-up-down";
+import IconLucideUserRoundPlus from "~icons/lucide/user-round-plus";
+import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
+import IconLucideImagePlus from "~icons/lucide/image-plus";
+import IconLucideLock from "~icons/lucide/lock";
+import IconLucideLockOpen from "~icons/lucide/lock-open";
 
 type Mode = "artist" | "album";
 type SortMode = "default" | "name" | "trackCount";
@@ -87,11 +103,158 @@ const handleClick = (item: CoverItem): void => {
   else navigateToAlbum(item.title);
 };
 
+/** 歌手名列表（展示顺序） */
+const artistNames = computed(() =>
+  mode === "artist" ? source.value.map((item) => (item as ArtistSummary).name) : [],
+);
+
+/** 当前可见的歌手名（可见优先解析用） */
+let visibleNames: string[] = [];
+
+/** 头像对话框状态 */
+const avatarDialogOpen = ref(false);
+const avatarDialogMode = ref<"batch" | "single">("batch");
+const avatarDialogArtist = ref<string | undefined>(undefined);
+
+/** 缺头像的歌手数（批量按钮提示，以图为准，锁定无图与 stale 不算缺失） */
+const missingCount = computed(
+  () =>
+    artistNames.value.filter((name) => {
+      const record = libraryStore.getArtistAvatarRecord(name);
+      return !record?.avatar && !record?.locked;
+    }).length,
+);
+
+/** 页面激活态与激活代次：离页不排队，lookup 完成后才入队 */
+const isPageActive = ref(true);
+let activationEpoch = 0;
+
+/** 可见集合变化：可见项插队并补充入队（只喂可见项，不全量抓取） */
+const handleVisibleChange = (visible: CoverItem[]): void => {
+  if (mode !== "artist") return;
+  visibleNames = visible.map((item) => item.title);
+  if (!isPageActive.value) return;
+  prioritizeVisible(visibleNames);
+  enqueueMissing(visibleNames);
+};
+
+/** 歌手列表右键菜单 */
+const contextItem = shallowRef<CoverItem | null>(null);
+const contextRecord = computed(() =>
+  contextItem.value ? libraryStore.getArtistAvatarRecord(contextItem.value.title) : undefined,
+);
+
+const contextMenuItems = computed<DropdownMenuItem[]>(() => {
+  if (mode !== "artist" || !contextItem.value) return [];
+  return [
+    {
+      key: "refresh",
+      label: t("library.artistAvatar.menuRefresh"),
+      icon: IconLucideRefreshCw,
+    },
+    {
+      key: "change",
+      label: t("library.artistAvatar.menuChange"),
+      icon: IconLucideImagePlus,
+    },
+    {
+      key: "lock",
+      label: contextRecord.value?.locked
+        ? t("library.artistAvatar.menuUnlock")
+        : t("library.artistAvatar.menuLock"),
+      icon: contextRecord.value?.locked ? IconLucideLockOpen : IconLucideLock,
+    },
+  ];
+});
+
+/** 右键菜单动作（busy 互斥 + 失败明确提示） */
+const contextBusy = ref(false);
+const handleContextSelect = async (key: string): Promise<void> => {
+  const item = contextItem.value;
+  if (!item || contextBusy.value) return;
+  const name = item.title;
+  contextBusy.value = true;
+  try {
+    if (key === "refresh") {
+      const record = await refreshRecord(name);
+      if (record?.locked) {
+        toast.info(t("library.artistAvatar.lockedNoOverwrite"));
+      } else if (record) {
+        toast.success(
+          record.status === "ready"
+            ? t("library.artistAvatar.toastRefreshed")
+            : t("library.artistAvatar.toastRefreshMiss"),
+        );
+      }
+    } else if (key === "change") {
+      avatarDialogArtist.value = name;
+      avatarDialogMode.value = "single";
+      avatarDialogOpen.value = true;
+    } else if (key === "lock") {
+      const next = !(contextRecord.value?.locked ?? false);
+      const record = await setLocked(name, next);
+      if (record) {
+        toast.success(
+          next ? t("library.artistAvatar.toastLocked") : t("library.artistAvatar.toastUnlocked"),
+        );
+      }
+    }
+  } catch {
+    toast.error(t("library.artistAvatar.toastActionFailed"));
+  } finally {
+    contextBusy.value = false;
+  }
+};
+
+/** 打开批量补齐对话框 */
+const openBatchDialog = (): void => {
+  avatarDialogArtist.value = undefined;
+  avatarDialogMode.value = "batch";
+  avatarDialogOpen.value = true;
+};
+
+/**
+ * 入场调度：先 lookup 持久记录（不发网络），完成且仍激活才补入队
+ *
+ * lookup 失败不排队，回页或下次可见时重试
+ */
+const scheduleVisible = async (): Promise<void> => {
+  const epoch = activationEpoch;
+  const names = artistNames.value;
+  if (names.length === 0) return;
+  try {
+    await lookupRecords(names);
+  } catch {
+    return;
+  }
+  if (!isPageActive.value || epoch !== activationEpoch) return;
+  prioritizeVisible(visibleNames);
+  enqueueMissing(visibleNames);
+};
+
 onMounted(async () => {
   source.value =
     mode === "artist" ? await libraryStore.getArtistList() : await libraryStore.getAlbumList();
-  // 拉取当前列表中尚未缓存的歌手头像
-  if (mode === "artist") libraryStore.loadArtistAvatars();
+  if (mode === "artist") scheduleVisible();
+});
+
+// KeepAlive：回页恢复可见调度，离页停止继续排队并收起对话框（在途项完成后仍会保存）
+onActivated(() => {
+  if (mode !== "artist") return;
+  activationEpoch += 1;
+  isPageActive.value = true;
+  scheduleVisible();
+});
+
+onDeactivated(() => {
+  if (mode !== "artist") return;
+  isPageActive.value = false;
+  avatarDialogOpen.value = false;
+  cancelQueue();
+});
+
+onBeforeUnmount(() => {
+  if (mode === "artist") cancelQueue();
 });
 </script>
 
@@ -113,6 +276,19 @@ onMounted(async () => {
           v-if="items.length > 0"
           class="flex items-center gap-2 text-sm text-on-surface-variant/70"
         >
+          <SButton
+            v-if="mode === 'artist'"
+            variant="secondary"
+            class="shrink-0"
+            @click="openBatchDialog"
+          >
+            <template #icon><IconLucideUserRoundPlus /></template>
+            {{
+              missingCount > 0
+                ? t("library.artistAvatar.batchBtnCount", { count: missingCount })
+                : t("library.artistAvatar.batchBtn")
+            }}
+          </SButton>
           <IconLucideArrowUpDown class="size-3.5 shrink-0" />
           <span class="shrink-0">{{ t("songList.sort.mode") }}</span>
           <div :class="[config.selectWidth, 'shrink-0']">
@@ -122,8 +298,23 @@ onMounted(async () => {
       </div>
     </div>
     <div class="flex-1 min-h-0">
+      <SContextMenu
+        v-if="items.length > 0 && mode === 'artist'"
+        :items="contextMenuItems"
+        @select="handleContextSelect"
+      >
+        <CoverList
+          :items="items"
+          :type="config.coverType"
+          :min-size="config.minSize"
+          :padding-x="20"
+          :padding-bottom="24"
+          @click="handleClick"
+          @visible-change="handleVisibleChange"
+        />
+      </SContextMenu>
       <CoverList
-        v-if="items.length > 0"
+        v-else-if="items.length > 0"
         :items="items"
         :type="config.coverType"
         :min-size="config.minSize"
@@ -143,5 +334,11 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+    <ArtistAvatarDialog
+      v-model:open="avatarDialogOpen"
+      :mode="avatarDialogMode"
+      :artist-name="avatarDialogArtist"
+      :artists="mode === 'artist' ? (source as ArtistSummary[]) : []"
+    />
   </div>
 </template>

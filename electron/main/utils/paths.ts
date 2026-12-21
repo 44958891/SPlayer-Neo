@@ -32,6 +32,9 @@ export const databaseDir = path.join(dataRoot, "database");
 /** 默认缓存根目录：covers / artists / backgrounds / songs */
 export const defaultCacheDir = path.join(dataRoot, "cache");
 
+/** 官方歌手头像持久目录：与缓存目录隔离，不随缓存清理/换址迁移 */
+export const artistAvatarsDir = path.join(dataRoot, "artist-avatars");
+
 /** 日志根目录：应用日志 + native/ */
 export const logsDir = path.join(dataRoot, "logs");
 

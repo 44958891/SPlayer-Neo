@@ -1,5 +1,5 @@
 /**
- * 初始化建表语句（schema 12 形态）
+ * 初始化建表语句（schema 13 形态）
  *
  * 在 migrate 之前执行，全部 IF NOT EXISTS：旧库保留旧形态表进入迁移，fresh 库直接落当前形态。
  * 注意这里不含 mv_favorites 的索引——旧 11 库的该表尚无 source 列，
@@ -232,6 +232,25 @@ export const SCHEMA_SQL = `
       created_at INTEGER NOT NULL,
       PRIMARY KEY (source, vid)
     );
+
+    CREATE TABLE IF NOT EXISTS artist_avatars (
+      key TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      platform TEXT,
+      platform_id TEXT,
+      filename TEXT,
+      source TEXT NOT NULL DEFAULT 'auto',
+      manual_lock INTEGER NOT NULL DEFAULT 0,
+      revision INTEGER NOT NULL DEFAULT 1,
+      fetched_at INTEGER,
+      attempted_at INTEGER,
+      next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      miss_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_artist_avatars_next_attempt
+      ON artist_avatars(next_attempt_at);
+    CREATE INDEX IF NOT EXISTS idx_artist_avatars_platform
+      ON artist_avatars(platform, platform_id);
 
   `;
 

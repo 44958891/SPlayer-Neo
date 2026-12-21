@@ -1,10 +1,13 @@
 import path from "node:path";
 import { net, protocol, session } from "electron";
-import { getAppCacheDir } from "./config";
+import { pathToFileURL } from "node:url";
+import { getAppCacheDir, getArtistAvatarDir } from "./config";
+import { isSafeAvatarFileName } from "@main/services/artistAvatar/imageMeta";
 
 /** cache:// 协议方案名 */
 const SCHEME = "cache";
 const STREAMING_COVER_SCHEME = "streaming-cover";
+const ARTIST_AVATAR_SCHEME = "artist-avatar";
 export const MAIN_PARTITION = "persist:main";
 
 /**
@@ -25,6 +28,16 @@ export const registerCacheScheme = (): void => {
       },
     },
     {
+      scheme: ARTIST_AVATAR_SCHEME,
+      privileges: {
+        standard: true,
+        corsEnabled: true,
+        secure: true,
+        supportFetchAPI: true,
+        stream: true,
+      },
+    },
+    {
       scheme: STREAMING_COVER_SCHEME,
       privileges: {
         standard: true,
@@ -36,6 +49,31 @@ export const registerCacheScheme = (): void => {
       },
     },
   ]);
+};
+
+/**
+ * 读取独立保存的歌手头像，只接受服务生成的文件名
+ * @param request - 图片协议请求
+ * @returns 头像响应或拒绝状态
+ */
+export const artistAvatarHandler = (request: Request): Response | Promise<Response> => {
+  try {
+    const url = new URL(request.url);
+    if (
+      url.protocol !== `${ARTIST_AVATAR_SCHEME}:` ||
+      url.hostname !== "image" ||
+      url.username ||
+      url.password ||
+      url.port
+    ) {
+      return new Response(null, { status: 403 });
+    }
+    const filename = decodeURIComponent(url.pathname.slice(1));
+    if (!isSafeAvatarFileName(filename)) return new Response(null, { status: 403 });
+    return net.fetch(pathToFileURL(path.join(getArtistAvatarDir(), filename)).href);
+  } catch {
+    return new Response(null, { status: 400 });
+  }
 };
 
 /** cache:// 协议的处理函数 */
@@ -60,13 +98,16 @@ const cacheHandler = (request: Request): Response | Promise<Response> => {
  */
 export const handleCacheProtocol = (): void => {
   protocol.handle(SCHEME, cacheHandler);
+  protocol.handle(ARTIST_AVATAR_SCHEME, artistAvatarHandler);
 };
 
 /**
  * 在指定 partition 的 session 上注册 cache:// 协议处理
  */
 export const handleCacheProtocolOnPartition = (partition: string): void => {
-  session.fromPartition(partition).protocol.handle(SCHEME, cacheHandler);
+  const partitionProtocol = session.fromPartition(partition).protocol;
+  partitionProtocol.handle(SCHEME, cacheHandler);
+  partitionProtocol.handle(ARTIST_AVATAR_SCHEME, artistAvatarHandler);
 };
 
 /**

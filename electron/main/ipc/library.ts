@@ -19,7 +19,28 @@ import {
 } from "@main/database";
 import { startScan, cancelScan, isScanning, scannedToUpsert } from "@main/services/scanner";
 import { getEngine } from "@main/services/engine";
-import { fetchArtistAvatar, prefetchArtistAvatars } from "@main/apis/musicbrainz";
+import {
+  applyArtistAvatarCandidate,
+  cancelArtistAvatarQueue,
+  fetchArtistAvatar,
+  initArtistAvatarEngine,
+  lookupArtistAvatars,
+  matchArtistAvatarCandidates,
+  pickLocalArtistAvatar,
+  prefetchArtistAvatars,
+  queueArtistAvatars,
+  refreshArtistAvatar,
+  resolveArtistAvatar,
+  setArtistAvatarManualLock,
+  AvatarPickCanceled,
+} from "@main/services/artistAvatar";
+import { AvatarNetworkError } from "@main/services/artistAvatar/image";
+import { ArtistAvatarNetworkError } from "@main/services/artistAvatar/providers";
+import type {
+  ArtistAvatarQueueRequest,
+  ArtistAvatarSearchRequest,
+  KnownArtistIdentity,
+} from "@shared/types/artistAvatar";
 import { fetchBytes } from "@main/utils/fetchBytes";
 import { getCoverCacheDir } from "@main/utils/config";
 import { libraryLog } from "@main/utils/logger";
@@ -33,6 +54,9 @@ const SIDECAR_EXTS = [".lrc", ".qrc", ".yrc", ".krc", ".ttml", ".lys"];
 
 /** 注册音乐库相关 IPC */
 export const registerLibraryIpc = (): void => {
+  // 引擎孤儿清扫延后到 initDatabase 之后执行（registerIpcHandlers 先于 initDatabase 调用）
+  setTimeout(initArtistAvatarEngine, 0);
+
   // 开始扫描（全量或增量）
   ipcMain.handle("library:scan", (_event, incremental?: boolean) => {
     try {
@@ -200,7 +224,7 @@ export const registerLibraryIpc = (): void => {
     return { success: true, data: store.get("library.scanDirs") };
   });
 
-  // 获取歌手头像（MusicBrainz + TheAudioDB）
+  // 获取歌手头像（旧接口兼容，内部走官方源解析引擎）
   ipcMain.handle("library:fetchArtistAvatar", async (_event, artistName: string) => {
     try {
       const url = await fetchArtistAvatar(artistName);
@@ -211,7 +235,7 @@ export const registerLibraryIpc = (): void => {
     }
   });
 
-  // 预取歌手头像
+  // 预取歌手头像（旧接口兼容）
   ipcMain.handle("library:prefetchArtistAvatars", async (_event, artistNames: string[]) => {
     try {
       if (!Array.isArray(artistNames) || artistNames.length === 0) {
@@ -221,6 +245,119 @@ export const registerLibraryIpc = (): void => {
       return { success: true, data };
     } catch (error) {
       libraryLog.error("预取歌手头像失败:", error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 纯缓存查询歌手头像记录（零网络）
+  ipcMain.handle("library:artistAvatarLookup", (_event, names: string[]) => {
+    try {
+      return { success: true, data: lookupArtistAvatars(Array.isArray(names) ? names : []) };
+    } catch (error) {
+      libraryLog.error("查询歌手头像失败:", error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 批量入队解析，结果经 artistAvatarResolved 事件逐条回
+  ipcMain.handle("library:artistAvatarQueue", (_event, requests: unknown) => {
+    try {
+      queueArtistAvatars(Array.isArray(requests) ? (requests as ArtistAvatarQueueRequest[]) : []);
+      return { success: true };
+    } catch (error) {
+      libraryLog.error("入队歌手头像解析失败:", error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 取消未开始的队列项
+  ipcMain.handle("library:artistAvatarCancelQueue", () => {
+    try {
+      cancelArtistAvatarQueue();
+      return { success: true };
+    } catch (error) {
+      libraryLog.error("取消歌手头像队列失败:", error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 解析单个歌手头像（await 终态）
+  ipcMain.handle("library:artistAvatarResolve", async (_event, request: unknown) => {
+    try {
+      const record = await resolveArtistAvatar(request as ArtistAvatarQueueRequest);
+      return { success: true, data: record };
+    } catch (error) {
+      libraryLog.error("解析歌手头像失败:", error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 强制刷新歌手头像
+  ipcMain.handle(
+    "library:artistAvatarRefresh",
+    async (_event, name: string, request?: ArtistAvatarQueueRequest) => {
+      try {
+        const record = await refreshArtistAvatar(name, request);
+        return { success: true, data: record };
+      } catch (error) {
+        libraryLog.error(`刷新歌手头像失败 [${name}]:`, error);
+        return { success: false, error: ErrorCode.UNKNOWN };
+      }
+    },
+  );
+
+  // 搜索官方平台候选
+  ipcMain.handle("library:artistAvatarGetCandidates", async (_event, request: unknown) => {
+    try {
+      const candidates = await matchArtistAvatarCandidates(request as ArtistAvatarSearchRequest);
+      return { success: true, data: candidates };
+    } catch (error) {
+      if (error instanceof ArtistAvatarNetworkError) {
+        return { success: false, error: ErrorCode.NETWORK_ERROR };
+      }
+      libraryLog.error("搜索歌手候选失败:", error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 应用平台候选并锁定
+  ipcMain.handle(
+    "library:artistAvatarApplyCandidate",
+    async (_event, name: string, candidate: unknown) => {
+      try {
+        const record = await applyArtistAvatarCandidate(name, candidate as KnownArtistIdentity);
+        return { success: true, data: record };
+      } catch (error) {
+        if (error instanceof AvatarNetworkError || error instanceof ArtistAvatarNetworkError) {
+          return { success: false, error: ErrorCode.NETWORK_ERROR };
+        }
+        libraryLog.error(`应用歌手候选失败 [${name}]:`, error);
+        return { success: false, error: ErrorCode.UNKNOWN };
+      }
+    },
+  );
+
+  // 选择本地图片并锁定（主进程 dialog）
+  ipcMain.handle("library:artistAvatarPickLocal", async (_event, name: string) => {
+    try {
+      const record = await pickLocalArtistAvatar(name);
+      return { success: true, data: record };
+    } catch (error) {
+      if (error instanceof AvatarPickCanceled) {
+        return { success: false, error: ErrorCode.FILE_NOT_SELECTED };
+      }
+      libraryLog.error(`选择本地头像失败 [${name}]:`, error);
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
+  // 设置手动锁定
+  ipcMain.handle("library:artistAvatarSetLocked", async (_event, name: string, locked: boolean) => {
+    try {
+      const record = await setArtistAvatarManualLock(name, locked === true);
+      return { success: true, data: record };
+    } catch (error) {
+      libraryLog.error(`设置歌手头像锁定失败 [${name}]:`, error);
       return { success: false, error: ErrorCode.UNKNOWN };
     }
   });

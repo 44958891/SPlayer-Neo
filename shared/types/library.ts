@@ -1,5 +1,12 @@
 import type { IpcResponse, Track } from "./player";
 import type { TrackTags, TagEditRequest, TagWriteOutcome } from "./tagEditor";
+import type {
+  ArtistAvatarCandidate,
+  ArtistAvatarQueueRequest,
+  ArtistAvatarRecord,
+  ArtistAvatarSearchRequest,
+  KnownArtistIdentity,
+} from "./artistAvatar";
 
 /** 批量读标签的精简结果（只回"是否缺封面/歌词"判定所需字段） */
 export interface TagBatchEntry {
@@ -98,10 +105,43 @@ export interface LibraryApi {
   writeTags: (edits: TagEditRequest[]) => Promise<IpcResponse<TagWriteOutcome[]>>;
   /** 弹出文件选择器，选择封面图片（返回路径与预览 dataUrl） */
   pickCoverImage: () => Promise<IpcResponse<{ path: string; dataUrl: string }>>;
-  /** 获取本地歌手头像 */
+  /** 获取本地歌手头像（旧接口兼容，内部走官方源解析引擎） */
   fetchArtistAvatar: (artistName: string) => Promise<IpcResponse<string | null>>;
-  /** 批量预取歌手头像 */
+  /** 批量预取歌手头像（旧接口兼容） */
   prefetchArtistAvatars: (artistNames: string[]) => Promise<IpcResponse<Record<string, string>>>;
+  /** 纯缓存查询歌手头像记录（零网络），缺失名字不出现在结果里 */
+  artistAvatarLookup: (names: string[]) => Promise<IpcResponse<Record<string, ArtistAvatarRecord>>>;
+  /** 批量入队解析；每个提交项（含缓存跳过/溢出）保证经 onArtistAvatarResolved 收到终态 */
+  artistAvatarQueue: (requests: ArtistAvatarQueueRequest[]) => Promise<IpcResponse<null>>;
+  /** 取消未开始的队列项（在途项照常完成并发事件） */
+  artistAvatarCancelQueue: () => Promise<IpcResponse<null>>;
+  /** 解析单个歌手头像（await 终态） */
+  artistAvatarResolve: (
+    request: ArtistAvatarQueueRequest,
+  ) => Promise<IpcResponse<ArtistAvatarRecord | null>>;
+  /** 强制刷新歌手头像（await 终态，手动锁定不覆盖；可携带匹配提示） */
+  artistAvatarRefresh: (
+    name: string,
+    request?: ArtistAvatarQueueRequest,
+  ) => Promise<IpcResponse<ArtistAvatarRecord | null>>;
+  /** 搜索官方平台候选供挑选 */
+  artistAvatarGetCandidates: (
+    request: ArtistAvatarSearchRequest,
+  ) => Promise<IpcResponse<ArtistAvatarCandidate[]>>;
+  /** 应用平台候选并锁定（服务端按 platform + id 重取头像） */
+  artistAvatarApplyCandidate: (
+    name: string,
+    candidate: KnownArtistIdentity,
+  ) => Promise<IpcResponse<ArtistAvatarRecord>>;
+  /** 选择本地图片并锁定（主进程 dialog，jpg/png，8MB 上限） */
+  artistAvatarPickLocal: (name: string) => Promise<IpcResponse<ArtistAvatarRecord>>;
+  /** 设置手动锁定（true 锁定当前结果，false 解锁回自动并后台重解析） */
+  artistAvatarSetLocked: (
+    name: string,
+    locked: boolean,
+  ) => Promise<IpcResponse<ArtistAvatarRecord | null>>;
+  /** 订阅解析终态事件（每条终态含 miss 都发一次） */
+  onArtistAvatarResolved: (callback: (record: ArtistAvatarRecord) => void) => () => void;
   /** 订阅扫描进度事件 */
   onScanProgress: (callback: (progress: ScanProgress) => void) => () => void;
 }

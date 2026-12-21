@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<CoverCardProps>(), {
   showSource: false,
 });
 
-defineEmits<{ click: [] }>();
+defineEmits<{ click: []; contextmenu: [] }>();
 
 const coverRounded = computed(() => (props.type === "artist" ? "rounded-full" : props.rounded));
 const actualFallback = computed(() => (props.type === "artist" ? artistFallback : props.fallback));
@@ -33,6 +33,7 @@ const actualFallback = computed(() => (props.type === "artist" ? artistFallback 
     class="cursor-pointer group rounded-xl transition-colors duration-300"
     :class="type !== 'artist' ? 'hover:bg-primary/10' : ''"
     @click="$emit('click')"
+    @contextmenu.stop.prevent="$emit('contextmenu')"
   >
     <!-- 封面 -->
     <div class="relative overflow-hidden group-hover:will-change-transform" :class="coverRounded">

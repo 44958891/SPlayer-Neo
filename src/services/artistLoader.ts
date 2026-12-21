@@ -11,6 +11,7 @@ import { fetchQQMusicArtist } from "@/apis/artist/qqmusic";
 import { fetchKugouArtist } from "@/apis/artist/kugou";
 import { fetchKuwoArtist } from "@/apis/artist/kuwo";
 import { albumsToCoverItems } from "@/utils/format/coverItem";
+import { resolveSingle } from "@/services/artistAvatarResolver";
 
 export interface LoadArtistOptions {
   serverId?: string;
@@ -74,14 +75,11 @@ const loadLocal = async (id: string, options: LoadArtistOptions): Promise<void> 
   if (options.signal?.aborted) return;
   options.onUpdate(profile);
 
-  // 头像异步补：本地无头像时去主进程取一次，命中后再次 onUpdate
+  // 头像异步补：先查持久记录快路径，缺图再走主进程单条解析（手动锁定记录不被自动结果覆盖）
   if (profile && !profile.avatar) {
-    const res = await window.api.library.fetchArtistAvatar(artistName);
+    const record = await resolveSingle(artistName);
     if (options.signal?.aborted) return;
-    if (res.success && res.data) {
-      libraryStore.setArtistAvatar(artistName, res.data);
-      options.onUpdate({ ...profile, avatar: res.data });
-    }
+    if (record?.avatar) options.onUpdate({ ...profile, avatar: record.avatar });
   }
 };
 

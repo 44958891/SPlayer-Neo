@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 /** 当前 schema 版本 */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 type TableInfoRow = { name: string };
 
@@ -203,6 +203,32 @@ export const migrate = (d: Database.Database): void => {
       })();
     }
     v = 12;
+  }
+
+  // v12 → v13: 歌手头像持久状态表（本地规范化名 → 平台身份 + 落图文件名），
+  // 图片本体存独立 artist-avatars 目录不入库；旧库直接补建，无历史数据迁移
+  if (v < 13) {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS artist_avatars (
+        key TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        platform TEXT,
+        platform_id TEXT,
+        filename TEXT,
+        source TEXT NOT NULL DEFAULT 'auto',
+        manual_lock INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 1,
+        fetched_at INTEGER,
+        attempted_at INTEGER,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0,
+        miss_reason TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_artist_avatars_next_attempt
+        ON artist_avatars(next_attempt_at);
+      CREATE INDEX IF NOT EXISTS idx_artist_avatars_platform
+        ON artist_avatars(platform, platform_id);
+    `);
+    v = 13;
   }
 
   // 版本无关部分

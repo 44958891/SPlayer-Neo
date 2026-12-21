@@ -2,7 +2,7 @@ import { is } from "@electron-toolkit/utils";
 import { app } from "electron";
 import path from "node:path";
 import { store } from "@main/store";
-import { defaultCacheDir } from "./paths";
+import { artistAvatarsDir, defaultCacheDir } from "./paths";
 
 /**
  * 是否为开发环境
@@ -43,6 +43,9 @@ export const getCoverCacheDir = (): string => path.join(getAppCacheDir(), "cover
 
 /** 当前生效的歌手头像目录 */
 export const getArtistCacheDir = (): string => path.join(getAppCacheDir(), "artists");
+
+/** 官方歌手头像持久目录（独立于 cache.dir，不随普通缓存清理） */
+export const getArtistAvatarDir = (): string => artistAvatarsDir;
 
 /** 当前生效的背景图目录 */
 export const getBackgroundsDir = (): string => path.join(getAppCacheDir(), "backgrounds");
