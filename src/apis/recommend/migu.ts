@@ -10,6 +10,8 @@ export interface MiguDiscoverOptions {
   limit?: number;
   /** 主题词（如"流行/华语/睡眠"），匹配歌单标题或区块；无匹配时回退全池，保证不返回空 */
   topic?: string;
+  /** 严格模式：无匹配时返回空而不是回退全池，供风格筛选避免无关歌单冒充 */
+  strict?: boolean;
 }
 
 /** 主进程歌单发现响应 */
@@ -39,6 +41,7 @@ export const fetchMiguDiscoverPlaylists = async (
   if (topic) {
     const hit = cards.filter((card) => card.title.includes(topic) || card.section.includes(topic));
     if (hit.length > 0) cards = hit;
+    else if (options.strict) cards = [];
   }
 
   const limit = Math.max(0, options.limit ?? 0);

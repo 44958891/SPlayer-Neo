@@ -4,15 +4,19 @@ import type { Platform } from "@shared/types/platform";
 import { fetchDiscoveryPlaylists } from "./discovery";
 import { searchPlaylists } from "@/apis/search";
 import { fetchMiguDiscoverPlaylists } from "./migu";
-import { fetchDiscoveryPlaylistPool } from "./netease";
+import { fetchDiscoveryPlaylistPool, fetchNeteaseCategoryPlaylists } from "./netease";
 import { discoveryKey, type DiscoveryPlaylist } from "@/utils/playlistDiscovery";
 
 vi.mock("@/apis/search", () => ({ searchPlaylists: vi.fn() }));
-vi.mock("./netease", () => ({ fetchDiscoveryPlaylistPool: vi.fn() }));
+vi.mock("./netease", () => ({
+  fetchDiscoveryPlaylistPool: vi.fn(),
+  fetchNeteaseCategoryPlaylists: vi.fn(),
+}));
 vi.mock("./migu", () => ({ fetchMiguDiscoverPlaylists: vi.fn() }));
 
 const searchMock = vi.mocked(searchPlaylists);
 const neteasePoolMock = vi.mocked(fetchDiscoveryPlaylistPool);
+const neteaseCatMock = vi.mocked(fetchNeteaseCategoryPlaylists);
 const miguMock = vi.mocked(fetchMiguDiscoverPlaylists);
 
 const coverOf = (id: string): CoverItem => ({
@@ -24,6 +28,13 @@ const coverOf = (id: string): CoverItem => ({
 
 const idsOf = (_platform: Platform, prefix: string, count: number): CoverItem[] =>
   Array.from({ length: count }, (_, i) => coverOf(`${prefix}${i}`));
+
+/** 风格相关候选：标题含指定风格词 */
+const genreIdsOf = (prefix: string, count: number, keyword: string): CoverItem[] =>
+  Array.from({ length: count }, (_, i) => ({
+    ...coverOf(`${prefix}${i}`),
+    title: `${keyword}精选${i}`,
+  }));
 
 const oldItem = (id: string, source: Platform = "netease"): DiscoveryPlaylist => ({
   ...coverOf(id),
@@ -51,9 +62,15 @@ const defaultSources = () => {
   );
 };
 
+/** 风格模式的网易分类页默认响应 */
+const defaultGenreNetease = () => {
+  neteaseCatMock.mockResolvedValue({ items: idsOf("netease", "cn", 30), total: 2005 });
+};
+
 beforeEach(() => {
   searchMock.mockReset();
   neteasePoolMock.mockReset();
+  neteaseCatMock.mockReset();
   miguMock.mockReset();
 });
 
@@ -82,7 +99,7 @@ describe("fetchDiscoveryPlaylists", () => {
     stubTimings();
     defaultSources();
     const previous = [oldItem("n0"), oldItem("q0", "qqmusic"), oldItem("m0", "migu")];
-    const { items } = await fetchDiscoveryPlaylists(previous);
+    const { items } = await fetchDiscoveryPlaylists({ previous });
     const keys = new Set(items.map(discoveryKey));
     expect(keys.has("netease:n0")).toBe(false);
     expect(keys.has("qqmusic:q0")).toBe(false);
@@ -147,21 +164,17 @@ describe("fetchDiscoveryPlaylists", () => {
 
   it("新批不足 25 时用未重复旧项补齐到 30，无重复键", async () => {
     stubTimings();
-    neteasePoolMock.mockResolvedValue(idsOf("netease", "n", 6));
-    searchMock.mockImplementation(async (platform) => {
-      const prefix = platform === "qqmusic" ? "q" : platform === "kugou" ? "k" : "w";
-      return { items: idsOf(platform, prefix, 6), total: 6, hasMore: false };
-    });
-    miguMock.mockRejectedValue(new Error("migu down"));
-    neteasePoolMock.mockResolvedValue(idsOf("netease", "n", 6));
     searchMock.mockImplementation(async (platform) => ({
       items: idsOf(platform, platform, 6),
       total: 6,
       hasMore: false,
     }));
+    miguMock.mockRejectedValue(new Error("migu down"));
+    neteasePoolMock.mockResolvedValue(idsOf("netease", "n", 6));
     const previous = Array.from({ length: 30 }, (_, i) => oldItem(`old${i}`));
-    const { items, reusedCount, freshCount, failedPlatforms } =
-      await fetchDiscoveryPlaylists(previous);
+    const { items, reusedCount, freshCount, failedPlatforms } = await fetchDiscoveryPlaylists({
+      previous,
+    });
     expect(freshCount).toBe(24);
     expect(items).toHaveLength(30);
     expect(reusedCount).toBe(6);
@@ -180,8 +193,9 @@ describe("fetchDiscoveryPlaylists", () => {
       ...Array.from({ length: 20 }, (_, i) => oldItem(`old${i}`)),
       ...Array.from({ length: 15 }, (_, i) => oldItem(`old${i}`)),
     ];
-    const { items, failedPlatforms, freshCount, reusedCount } =
-      await fetchDiscoveryPlaylists(previous);
+    const { items, failedPlatforms, freshCount, reusedCount } = await fetchDiscoveryPlaylists({
+      previous,
+    });
     expect(freshCount).toBe(0);
     expect(reusedCount).toBe(20);
     expect(items.map((item) => item.id)).toEqual(Array.from({ length: 20 }, (_, i) => `old${i}`));
@@ -194,8 +208,9 @@ describe("fetchDiscoveryPlaylists", () => {
     searchMock.mockResolvedValue({ items: [], total: 0, hasMore: false });
     miguMock.mockResolvedValue([]);
     const previous = Array.from({ length: 12 }, (_, i) => oldItem(`old${i}`));
-    const { items, failedPlatforms, freshCount, reusedCount } =
-      await fetchDiscoveryPlaylists(previous);
+    const { items, failedPlatforms, freshCount, reusedCount } = await fetchDiscoveryPlaylists({
+      previous,
+    });
     expect(failedPlatforms).toEqual([]);
     expect(freshCount).toBe(0);
     expect(items).toHaveLength(12);
@@ -221,5 +236,132 @@ describe("fetchDiscoveryPlaylists", () => {
     const second = await fetchDiscoveryPlaylists();
     expect(second.items.map(discoveryKey)).toEqual(first.items.map(discoveryKey));
     expect(second.failedPlatforms).toEqual(first.failedPlatforms);
+  });
+
+  it("风格模式：网易走官方 cat 分页，搜索平台用风格关键词，咪咕严格匹配", async () => {
+    stubTimings();
+    defaultGenreNetease();
+    searchMock.mockImplementation(async (platform) => {
+      const prefix = platform === "qqmusic" ? "gq" : platform === "kugou" ? "gk" : "gw";
+      return { items: genreIdsOf(prefix, 30, "摇滚"), total: 150, hasMore: true };
+    });
+    miguMock.mockResolvedValue([]);
+    const { items, freshCount, failedPlatforms } = await fetchDiscoveryPlaylists({
+      genre: "rock",
+    });
+    expect(neteaseCatMock).toHaveBeenCalledWith("摇滚", 30, 0);
+    expect(neteasePoolMock).not.toHaveBeenCalled();
+    expect(searchMock).toHaveBeenCalledWith("qqmusic", "摇滚", 0, 30);
+    expect(searchMock).toHaveBeenCalledWith("kugou", "摇滚", 0, 30);
+    expect(searchMock).toHaveBeenCalledWith("kuwo", "摇滚", 0, 30);
+    expect(miguMock).toHaveBeenCalledWith(
+      expect.objectContaining({ topic: "摇滚", strict: true, limit: 30, page: 1 }),
+    );
+    // 咪咕零命中被跳过不算失败，其余四平台补齐 30
+    expect(miguMock.mock.calls.every((call) => call[0]?.strict === true)).toBe(true);
+    expect(failedPlatforms).toEqual([]);
+    expect(freshCount).toBe(30);
+    expect(items).toHaveLength(30);
+    expect(items.every((item) => item.source !== "migu")).toBe(true);
+    // 四平台各 6 条配额选中，surplus 补齐后单平台可超出 6
+    expect(items.filter((item) => item.source === "netease").length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("风格模式：搜索结果剔除明显无关歌单，过滤后为零则该平台贡献 0", async () => {
+    stubTimings();
+    defaultGenreNetease();
+    searchMock.mockImplementation(async (platform) => {
+      if (platform === "qqmusic") {
+        const relevant = genreIdsOf("gq", 10, "摇滚");
+        const noise: CoverItem[] = [
+          { ...coverOf("noise1"), title: "kpop热门" },
+          { ...coverOf("noise2"), title: "助眠白噪音" },
+        ];
+        return { items: [...relevant, ...noise], total: 150, hasMore: true };
+      }
+      const prefix = platform === "kugou" ? "gk" : "gw";
+      return { items: idsOf(platform, prefix, 30), total: 150, hasMore: true };
+    });
+    miguMock.mockResolvedValue([]);
+    const { items, freshCount, failedPlatforms } = await fetchDiscoveryPlaylists({
+      genre: "rock",
+    });
+    expect(failedPlatforms).toEqual([]);
+    // QQ 保留词表命中项（含英文别名），明显无关项被剔除
+    const qq = items.filter((item) => item.source === "qqmusic");
+    expect(qq.length).toBeGreaterThan(0);
+    expect(qq.every((item) => /摇滚|rock/i.test(`${item.title}${item.subtitle ?? ""}`))).toBe(true);
+    expect(items.some((item) => item.id === "noise1")).toBe(false);
+    expect(items.some((item) => item.id === "noise2")).toBe(false);
+    // 酷狗 / 酷我标题全无关被过滤为 0 贡献，网易 + QQ 混排仍补齐目标
+    expect(items.some((item) => item.source === "kugou")).toBe(false);
+    expect(items.some((item) => item.source === "kuwo")).toBe(false);
+    expect(items.every((item) => item.source !== "migu")).toBe(true);
+    expect(freshCount).toBe(30);
+    expect(items).toHaveLength(30);
+  });
+
+  it("风格模式：网易首轮欠配额时按 total 随机有效页补取", async () => {
+    const randomSpy = stubTimings();
+    neteaseCatMock.mockImplementation(async (_cat, _limit, offset) => ({
+      items: offset === 0 ? idsOf("netease", "cn", 4) : idsOf("netease", "cn2", 30),
+      total: 2005,
+    }));
+    // 三家搜索平台全部失败，网易首轮仅 4 条欠配额触发第二轮网易补取
+    searchMock.mockRejectedValue(new Error("search down"));
+    miguMock.mockResolvedValue([]);
+    const { items, freshCount, failedPlatforms } = await fetchDiscoveryPlaylists({
+      genre: "jazz",
+    });
+    expect(neteaseCatMock).toHaveBeenCalledWith("爵士", 30, 0);
+    const neteaseCalls = neteaseCatMock.mock.calls;
+    expect(neteaseCalls.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = neteaseCalls;
+    expect(first).toEqual(["爵士", 30, 0]);
+    // total=2005 → maxValidPage=5，随机页 offset ∈ {30,60,90,120}
+    expect([30, 60, 90, 120]).toContain(second![2]);
+    expect(failedPlatforms).toEqual(["qqmusic", "kugou", "kuwo"]);
+    expect(freshCount).toBeGreaterThanOrEqual(30);
+    expect(items.every((item) => item.source === "netease")).toBe(true);
+    randomSpy.mockRestore();
+  });
+
+  it("风格模式全部平台失败时保留同风格旧项，freshCount 为 0", async () => {
+    stubTimings();
+    neteaseCatMock.mockRejectedValue(new Error("net"));
+    searchMock.mockRejectedValue(new Error("search down"));
+    miguMock.mockRejectedValue(new Error("migu down"));
+    const previous = Array.from({ length: 20 }, (_, i) => oldItem(`rock${i}`));
+    const { items, freshCount, reusedCount, failedPlatforms } = await fetchDiscoveryPlaylists({
+      genre: "rock",
+      previous,
+    });
+    expect(freshCount).toBe(0);
+    expect(reusedCount).toBe(20);
+    expect(items.map((item) => item.id)).toEqual(Array.from({ length: 20 }, (_, i) => `rock${i}`));
+    expect(failedPlatforms).toEqual(["netease", "qqmusic", "kugou", "kuwo", "migu"]);
+    // 同风格旧项原样保留，绝无其他风格来源混入
+    expect(items.every((item) => item.id.startsWith("rock"))).toBe(true);
+  });
+
+  it("风格模式零命中平台（咪咕空返回）不误报失败且不计入旧项去重冲突", async () => {
+    stubTimings();
+    defaultGenreNetease();
+    searchMock.mockImplementation(async (platform) => ({
+      items: idsOf(platform, platform, 30),
+      total: 150,
+      hasMore: true,
+    }));
+    miguMock.mockResolvedValue([]);
+    const previous = Array.from({ length: 5 }, (_, i) => oldItem(`mg${i}`, "migu"));
+    const { items, freshCount, failedPlatforms } = await fetchDiscoveryPlaylists({
+      genre: "hiphop",
+      previous,
+    });
+    expect(failedPlatforms).toEqual([]);
+    expect(freshCount).toBe(30);
+    // 四平台各 6 条混排 + surplus 补齐，咪咕旧项无需保留
+    expect(items).toHaveLength(30);
+    expect(items.every((item) => item.source !== "migu")).toBe(true);
   });
 });

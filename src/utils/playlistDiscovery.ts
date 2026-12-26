@@ -180,6 +180,25 @@ export const maxValidPage = (
 };
 
 /**
+ * 风格相关性保守过滤：标题或副标题含任一风格词才保留（拉丁词忽略大小写）
+ * 供风格模式下搜索类平台剔除明显无关歌单，宁缺毋滥不强凑目标数量
+ * @param candidates - 平台候选
+ * @param matchKeywords - 风格词与同义词表
+ * @returns 命中任一风格词的候选
+ */
+export const filterGenreRelevant = (
+  candidates: readonly CoverItem[],
+  matchKeywords: readonly string[],
+): CoverItem[] => {
+  if (matchKeywords.length === 0) return [...candidates];
+  const words = matchKeywords.map((word) => word.toLowerCase());
+  return candidates.filter((item) => {
+    const haystack = `${item.title ?? ""} ${item.subtitle ?? ""}`.toLowerCase();
+    return words.some((word) => haystack.includes(word));
+  });
+};
+
+/**
  * 从上一批保留未重复旧项，用于补齐目标数量
  * @param previous - 上一批歌单
  * @param freshKeys - 本轮新条目的去重键

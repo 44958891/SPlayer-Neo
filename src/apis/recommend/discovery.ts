@@ -1,9 +1,11 @@
 /**
  * 跨平台发现歌单服务
  *
- * 并发拉取五个平台的公开歌单候选（与登录账号无关），按「平台:id」去重、
- * 各平台约 6 条配额选取后混排成目标 30 条；各平台独立失败，最多两轮补取；
- * 新数据不足时保留未重复旧项补齐；全部失败时保旧并如实上报状态
+ * all：并发拉取五个平台的公开歌单候选（与登录账号无关），按「平台:id」去重、
+ * 各平台约 6 条配额选取后混排成目标 30 条；各平台独立失败，最多两轮补取
+ * 指定风格：网易走官方分类标签页、QQ / 酷狗 / 酷我走歌单搜索关键词、咪咕
+ * 走运营位池严格匹配（不回退全池，无命中即跳过），其余平台补齐目标数量；
+ * 新数据不足时保留同风格未重复旧项；全部失败时保旧并如实上报状态
  */
 
 import type { CoverItem } from "@/types/artist";
@@ -21,13 +23,27 @@ import {
   pickThemes,
   retainOldItems,
   selectPlatformCandidates,
+  filterGenreRelevant,
   type DiscoveryPlaylist,
   type DiscoveryResult,
 } from "@/utils/playlistDiscovery";
-import { fetchDiscoveryPlaylistPool } from "./netease";
+import {
+  discoveryGenreOption,
+  normalizeDiscoveryGenre,
+  type DiscoveryGenre,
+} from "@/utils/discoveryGenre";
+import { fetchDiscoveryPlaylistPool, fetchNeteaseCategoryPlaylists } from "./netease";
 import { fetchMiguDiscoverPlaylists } from "./migu";
 
 export type { DiscoveryPlaylist, DiscoveryResult };
+
+/** 拉取入参 */
+export interface FetchDiscoveryOptions {
+  /** 目标风格，默认 all（原全平台随机规则） */
+  genre?: DiscoveryGenre;
+  /** 上一批同风格展示条目，用于去重与不足时补齐 */
+  previous?: readonly DiscoveryPlaylist[];
+}
 
 /** 搜索类平台歌单搜索页宽（实测 QQ / 酷狗 / 酷我均支持 30） */
 const SEARCH_PAGE_SIZE = 30;
@@ -76,19 +92,14 @@ interface PlatformState {
   lastAttemptFailed: boolean;
 }
 
-/** 网易候选池：公开 personalized 单池无分页 */
-const fetchNeteaseCandidates: PlatformFetcher = async () => {
-  const items = await fetchDiscoveryPlaylistPool(NETEASE_POOL_LIMIT);
-  return { items, hasMore: false };
-};
-
 /**
- * 创建搜索类平台（QQ / 酷狗 / 酷我）的候选拉取函数
+ * 创建分页搜索类拉取函数（QQ / 酷狗 / 酷我）
  * @param platform - 平台标识
+ * @param matchKeywords - 风格相关性保留词表，风格模式过滤明显无关结果；all 模式传空不过滤
  * @returns 候选拉取函数
  */
 const createSearchFetcher =
-  (platform: Platform): PlatformFetcher =>
+  (platform: Platform, matchKeywords: readonly string[] = []): PlatformFetcher =>
   async (theme, page) => {
     const result = await searchPlaylists(
       platform,
@@ -96,7 +107,11 @@ const createSearchFetcher =
       (page - 1) * SEARCH_PAGE_SIZE,
       SEARCH_PAGE_SIZE,
     );
-    return { items: result.items, total: result.total, hasMore: result.hasMore };
+    return {
+      items: filterGenreRelevant(result.items, matchKeywords),
+      total: result.total,
+      hasMore: result.hasMore,
+    };
   };
 
 /** 咪咕候选：主进程全池 + 渲染侧按页切片，整页返回时假定还有下一页 */
@@ -105,32 +120,88 @@ const fetchMiguCandidates: PlatformFetcher = async (theme, page) => {
   return { items, hasMore: items.length >= SEARCH_PAGE_SIZE };
 };
 
-/** 各平台候选拉取函数 */
-const PLATFORM_FETCHERS = Object.fromEntries(
-  ALL_PLATFORMS.map((platform): [Platform, PlatformFetcher] => {
-    if (platform === "netease") return [platform, fetchNeteaseCandidates];
-    if (platform === "qqmusic" || platform === "kugou" || platform === "kuwo") {
-      return [platform, createSearchFetcher(platform)];
-    }
-    return [platform, fetchMiguCandidates];
-  }),
-) as Record<Platform, PlatformFetcher>;
+/**
+ * 构建 all 模式各平台候选拉取函数：网易走公开 personalized 单池无分页
+ * @returns 平台 → 拉取函数映射
+ */
+const buildAllModeFetchers = (): Record<Platform, PlatformFetcher> =>
+  Object.fromEntries(
+    ALL_PLATFORMS.map((platform): [Platform, PlatformFetcher] => {
+      if (platform === "netease") {
+        return [
+          platform,
+          async () => {
+            const items = await fetchDiscoveryPlaylistPool(NETEASE_POOL_LIMIT);
+            return { items, hasMore: false };
+          },
+        ];
+      }
+      if (platform === "qqmusic" || platform === "kugou" || platform === "kuwo") {
+        return [platform, createSearchFetcher(platform)];
+      }
+      return [platform, fetchMiguCandidates];
+    }),
+  ) as Record<Platform, PlatformFetcher>;
+
+/**
+ * 创建风格模式下的各平台候选拉取函数
+ * 网易走官方分类标签页（可分页），QQ / 酷狗 / 酷我走歌单搜索并按词表
+ * 保留相关性，咪咕严格匹配不回退
+ * @param neteaseCat - 网易官方分类名
+ * @param matchKeywords - 搜索平台相关性保留词表
+ * @returns 平台 → 拉取函数映射
+ */
+const buildGenreFetchers = (
+  neteaseCat: string,
+  matchKeywords: readonly string[],
+): Record<Platform, PlatformFetcher> => {
+  const neteaseFetcher: PlatformFetcher = async (_theme, page) => {
+    const offset = (page - 1) * SEARCH_PAGE_SIZE;
+    const result = await fetchNeteaseCategoryPlaylists(neteaseCat, SEARCH_PAGE_SIZE, offset);
+    return {
+      items: result.items,
+      total: result.total,
+      hasMore: result.items.length >= SEARCH_PAGE_SIZE,
+    };
+  };
+  const miguFetcher: PlatformFetcher = async (theme, page) => {
+    const items = await fetchMiguDiscoverPlaylists({
+      limit: SEARCH_PAGE_SIZE,
+      topic: theme,
+      page,
+      strict: true,
+    });
+    return { items, hasMore: items.length >= SEARCH_PAGE_SIZE };
+  };
+  return {
+    netease: neteaseFetcher,
+    qqmusic: createSearchFetcher("qqmusic", matchKeywords),
+    kugou: createSearchFetcher("kugou", matchKeywords),
+    kuwo: createSearchFetcher("kuwo", matchKeywords),
+    migu: miguFetcher,
+  };
+};
 
 /**
  * 拉取跨平台发现歌单
  *
  * 五平台并发请求，最多两轮补取：第二轮沿用同主题随机有效页（尊重 total、
- * 页深封顶 5），首轮失败的平台换主题重试；平台独立失败互不影响；
- * 全部失败时保留上一批（去重、封顶 30）并返回 freshCount = 0 与完整 failedPlatforms
- * @param previous - 上一批展示的歌单，用于去重与不足时补齐
+ * 页深封顶 5），首轮失败的平台重试；平台独立失败互不影响，风格模式下
+ * 无命中的平台静默跳过由其余平台补齐；全部失败时保留上一批（去重、封顶 30）
+ * 并返回 freshCount = 0 与完整 failedPlatforms
+ * @param options - genre 目标风格（默认 all）；previous 同风格上一批条目
  * @returns 混排结果与准确状态
  */
 export const fetchDiscoveryPlaylists = async (
-  previous: readonly DiscoveryPlaylist[] = [],
+  options: FetchDiscoveryOptions = {},
 ): Promise<DiscoveryResult> => {
+  const genre = normalizeDiscoveryGenre(options.genre ?? "all");
+  const previous = options.previous ?? [];
   const random = createSeededRandom(Date.now());
-  const previousKeys = new Set(previous.map(discoveryKey));
-  const seenKeys = new Set(previousKeys);
+  const genreOption = genre === "all" ? null : discoveryGenreOption(genre);
+  const fetchers = genreOption
+    ? buildGenreFetchers(genreOption.neteaseCat, genreOption.matchKeywords)
+    : buildAllModeFetchers();
   const themes = pickThemes(DISCOVERY_THEMES, ALL_PLATFORMS.length * 2, random);
   const createState = (): PlatformState => ({
     picked: [],
@@ -147,13 +218,15 @@ export const fetchDiscoveryPlaylists = async (
       targets.map(async (platform, index) => {
         const state = states[platform];
         const retry = round > 0 && state.lastAttemptFailed;
-        const theme =
-          retry || !state.theme
+        const theme = genreOption
+          ? genreOption.keyword
+          : retry || !state.theme
             ? (themes[round * ALL_PLATFORMS.length + index] as string)
             : state.theme;
         let page = 1;
         if (round > 0 && !state.lastAttemptFailed) {
-          if (platform === "netease") return;
+          // all 模式网易为单池无分页，风格模式网易按 total 随机页补取
+          if (genreOption === null && platform === "netease") return;
           if (platform === "migu") {
             page = state.lastPage + 1;
             if (!state.batch?.hasMore || page > DISCOVERY_MAX_PAGE) return;
@@ -164,7 +237,7 @@ export const fetchDiscoveryPlaylists = async (
           }
         }
         try {
-          const batch = await PLATFORM_FETCHERS[platform](theme, page);
+          const batch = await fetchers[platform](theme, page);
           state.batch = batch;
           state.theme = theme;
           state.lastPage = page;
@@ -185,6 +258,9 @@ export const fetchDiscoveryPlaylists = async (
       }),
     );
   };
+
+  const previousKeys = new Set(previous.map(discoveryKey));
+  const seenKeys = new Set(previousKeys);
 
   await runRound(0, ALL_PLATFORMS);
   const totalPicked = () =>

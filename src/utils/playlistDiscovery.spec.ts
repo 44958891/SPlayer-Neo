@@ -4,6 +4,7 @@ import {
   createSeededRandom,
   discoveryKey,
   DISCOVERY_MAX_PAGE,
+  filterGenreRelevant,
   interleaveByPlatform,
   maxValidPage,
   pickThemes,
@@ -161,6 +162,33 @@ describe("interleaveByPlatform", () => {
     const mixed = interleaveByPlatform([[], single, []], createSeededRandom(3), 5);
     expect(mixed).toHaveLength(1);
     expect(mixed[0]!.source).toBe("kuwo");
+  });
+});
+
+describe("filterGenreRelevant", () => {
+  it("保留标题或副标题命中词表的候选，剔除明显无关项", () => {
+    const kept = filterGenreRelevant(
+      [
+        { ...cover("a"), title: "华语摇滚编年史" },
+        { ...cover("b"), title: "kpop热门" },
+        { ...cover("c"), title: "咖啡馆慢时光", subtitle: "爵士精选" },
+      ],
+      ["爵士", "摇滚"],
+    );
+    expect(kept.map((item) => item.id)).toEqual(["a", "c"]);
+  });
+
+  it("拉丁词忽略大小写，空词表原样保留", () => {
+    const items: CoverItem[] = [
+      { ...cover("r1"), title: "Classic Rock Anthems" },
+      { ...cover("r2"), title: "HIP-HOP 现场" },
+      { ...cover("r3"), title: "晚餐轻音乐" },
+    ];
+    expect(filterGenreRelevant(items, ["rock", "hip-hop"]).map((item) => item.id)).toEqual([
+      "r1",
+      "r2",
+    ]);
+    expect(filterGenreRelevant(items, [])).toHaveLength(3);
   });
 });
 

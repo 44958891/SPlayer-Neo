@@ -5,6 +5,8 @@ import type { Track } from "@shared/types/player";
 import { onBeforeRouteLeave } from "vue-router";
 import type { CoverItem } from "@/types/artist";
 import { PLATFORM_NAME } from "@shared/types/platform";
+import type { DiscoveryGenre } from "@/utils/discoveryGenre";
+import { DISCOVERY_GENRE_OPTIONS } from "@/utils/discoveryGenre";
 import { toast } from "@/composables/useToast";
 import { useHomeHeader } from "@/composables/home/useHomeHeader";
 import { useDailyRecommend } from "@/composables/home/useDailyRecommend";
@@ -12,11 +14,13 @@ import { useContinueListening } from "@/composables/home/useContinueListening";
 import { useQuickActions } from "@/composables/home/useQuickActions";
 import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
+import { useSettingsStore } from "@/stores/settings";
 import { navigateToPlaylist, navigateToArtist } from "@/utils/navigate";
 import * as player from "@/core/player";
 
 const { t } = useI18n();
 const { isFloatingBar } = useFloatingPlayerBar();
+const settings = useSettingsStore();
 
 /** 头部 */
 const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
@@ -39,7 +43,7 @@ const {
   load: loadContinue,
 } = useContinueListening();
 
-/** 推荐内容：发现歌单 / 雷达 / 歌手 */
+/** 推荐内容：发现歌单 / 雷达 / 歌手；风格变化由组合式函数内部监听并只刷新本区块 */
 const {
   recommendPlaylists,
   recommendTitle,
@@ -52,7 +56,20 @@ const {
   radarPlaylists,
   artists,
   load: loadDiscover,
-} = useHomeDiscover();
+} = useHomeDiscover(computed(() => settings.home.discoveryGenre));
+
+/** 风格选择项：label 走 i18n，菜单文案随语言切换 */
+const genreOptions = computed(() =>
+  DISCOVERY_GENRE_OPTIONS.map((option) => ({ value: option.genre, label: t(option.labelKey) })),
+);
+
+/**
+ * 切换发现歌单的检索风格，写入设置持久化，重取本区块由组合式函数监听完成
+ * @param value - 新选中的风格 key
+ */
+const handleGenreChange = (value: string | number | boolean): void => {
+  settings.home.discoveryGenre = value as DiscoveryGenre;
+};
 
 onMounted(() => {
   void loadHeader();
@@ -91,7 +108,9 @@ onActivated(async () => {
  */
 const shufflePlaylists = async (): Promise<void> => {
   if (playlistsLoading.value) return;
+  const requestedGenre = settings.home.discoveryGenre;
   const refreshed = await refreshPlaylists();
+  if (!homeActive || requestedGenre !== settings.home.discoveryGenre) return;
   if (!refreshed) {
     toast.warning(t(playlistsError.value ?? "home.discovery.refreshFailed"));
   }
@@ -289,26 +308,49 @@ const openArtist = (item: CoverItem): void => {
       </section>
       <!-- 五平台发现歌单 -->
       <section class="flex flex-col gap-3" :aria-busy="playlistsLoading">
-        <div class="flex items-start justify-between gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div class="min-w-0">
             <h3 class="text-lg font-semibold text-on-surface">{{ recommendTitle }}</h3>
             <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ recommendSubtitle }}</p>
           </div>
-          <SButton
-            v-tooltip="t('home.discovery.refreshHint')"
-            variant="tertiary"
-            size="small"
-            round
-            class="shrink-0"
-            :disabled="playlistsLoading"
-            :aria-label="t('home.discovery.refreshHint')"
-            @click="shufflePlaylists"
-          >
-            <template #icon>
-              <IconLucideRefreshCw :class="{ 'animate-spin': playlistsLoading }" />
-            </template>
-            {{ t(playlistsLoading ? "home.discovery.refreshing" : "home.discovery.refresh") }}
-          </SButton>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <SPopselect
+              :model-value="settings.home.discoveryGenre"
+              :options="genreOptions"
+              align="end"
+              @update:model-value="handleGenreChange"
+            >
+              <template #trigger="{ selected }">
+                <SButton
+                  v-tooltip="t('home.discovery.genreHint')"
+                  variant="secondary"
+                  size="small"
+                  round
+                  class="shrink-0 whitespace-nowrap"
+                  :aria-label="t('home.discovery.genreLabel')"
+                >
+                  <IconLucideMusic class="size-3.5 shrink-0 opacity-60" />
+                  {{ selected?.label ?? t("home.discovery.genreLabel") }}
+                  <IconLucideChevronDown class="size-3.5 shrink-0 opacity-50" />
+                </SButton>
+              </template>
+            </SPopselect>
+            <SButton
+              v-tooltip="t('home.discovery.refreshHint')"
+              variant="tertiary"
+              size="small"
+              round
+              class="shrink-0"
+              :disabled="playlistsLoading"
+              :aria-label="t('home.discovery.refreshHint')"
+              @click="shufflePlaylists"
+            >
+              <template #icon>
+                <IconLucideRefreshCw :class="{ 'animate-spin': playlistsLoading }" />
+              </template>
+              {{ t(playlistsLoading ? "home.discovery.refreshing" : "home.discovery.refresh") }}
+            </SButton>
+          </div>
         </div>
         <p
           v-if="discoveryNotice && recommendPlaylists.length > 0"

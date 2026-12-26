@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchDiscoveryPlaylistPool } from "./netease";
+import { fetchDiscoveryPlaylistPool, fetchNeteaseCategoryPlaylists } from "./netease";
 import { netease } from "@/apis/netease";
 
 vi.mock("@/apis/netease", () => ({
-  netease: { personalized: vi.fn() },
+  netease: { personalized: vi.fn(), top_playlist: vi.fn() },
 }));
 
 vi.mock("@/utils/format/netease", () => ({
@@ -19,9 +19,11 @@ vi.mock("@/utils/format/coverItem", () => ({
 }));
 
 const personalizedMock = vi.mocked(netease.personalized);
+const topPlaylistMock = vi.mocked(netease.top_playlist);
 
 beforeEach(() => {
   personalizedMock.mockReset();
+  topPlaylistMock.mockReset();
 });
 
 describe("fetchDiscoveryPlaylistPool", () => {
@@ -71,5 +73,59 @@ describe("fetchDiscoveryPlaylistPool", () => {
   it("接口失败时错误向上传播", async () => {
     personalizedMock.mockRejectedValue(new Error("network"));
     await expect(fetchDiscoveryPlaylistPool()).rejects.toThrow("network");
+  });
+});
+
+describe("fetchNeteaseCategoryPlaylists", () => {
+  it("按 cat / offset 请求官方分类页并映射为封面卡片", async () => {
+    topPlaylistMock.mockResolvedValue({
+      playlists: [
+        {
+          id: 11,
+          name: "华语摇滚编年史",
+          coverImgUrl: "http://p/11",
+          trackCount: 80,
+          creator: { nickname: "摇滚编辑部" },
+        },
+        { id: 12, name: "欧美摇滚精选", coverImgUrl: "http://p/12", trackCount: 60 },
+      ],
+      total: 2005,
+    } as never);
+    const { items, total } = await fetchNeteaseCategoryPlaylists("摇滚", 30, 30);
+    expect(topPlaylistMock).toHaveBeenCalledWith({
+      cat: "摇滚",
+      order: "hot",
+      limit: 30,
+      offset: 30,
+    });
+    expect(total).toBe(2005);
+    expect(items).toEqual([
+      {
+        id: "11",
+        title: "华语摇滚编年史",
+        cover: "http://p/11",
+        subtitle: "摇滚编辑部",
+        trackCount: 80,
+      },
+      {
+        id: "12",
+        title: "欧美摇滚精选",
+        cover: "http://p/12",
+        subtitle: undefined,
+        trackCount: 60,
+      },
+    ]);
+  });
+
+  it("空响应得到空列表且 total 未定义", async () => {
+    topPlaylistMock.mockResolvedValue({} as never);
+    const { items, total } = await fetchNeteaseCategoryPlaylists("爵士", 30, 0);
+    expect(items).toEqual([]);
+    expect(total).toBeUndefined();
+  });
+
+  it("接口失败时错误向上传播", async () => {
+    topPlaylistMock.mockRejectedValue(new Error("network"));
+    await expect(fetchNeteaseCategoryPlaylists("古典", 30, 0)).rejects.toThrow("network");
   });
 });

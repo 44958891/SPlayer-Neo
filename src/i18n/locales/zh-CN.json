@@ -378,7 +378,20 @@
       "partial": "{platforms} 暂时不可用，已由其他平台补充",
       "shortfall": "当前可用 {count} 个歌单，稍后可刷新补充",
       "empty": "暂时没有可用歌单，点击换一批重试",
-      "unchanged": "暂时没有发现新歌单，已保留当前列表"
+      "unchanged": "暂时没有发现新歌单，已保留当前列表",
+      "genreLabel": "歌曲风格",
+      "genreHint": "按歌单主题检索发现歌单，不代表逐曲风格的精确分类",
+      "genre": {
+        "all": "全部 / 随机",
+        "pop": "流行",
+        "rock": "摇滚",
+        "folk": "民谣",
+        "electronic": "电子",
+        "instrumental": "轻音乐",
+        "hiphop": "说唱",
+        "classical": "古典",
+        "jazz": "爵士"
+      }
     }
   },
   "login": {
@@ -2697,6 +2710,7 @@
   },
   "stats": {
     "label": "统计",
+    "loadFailed": "统计加载失败，请稍后重试",
     "songs": "歌曲",
     "albums": "专辑",
     "artists": "歌手",

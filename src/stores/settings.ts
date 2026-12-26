@@ -6,6 +6,7 @@ import type {
   SidebarPlaylistOrder,
   SpringPreset,
   PresetSettings,
+  HomeSettings,
 } from "@/types/settings";
 import {
   DEFAULT_LYRIC_FORMAT_ORDER,
@@ -21,6 +22,7 @@ import { normalizePlaybackQualityPreferences } from "@shared/utils/playbackQuali
 import { defaultSystemConfig } from "@shared/defaults/settings";
 import { setByPath } from "@shared/utils/path";
 import { DEFAULT_SKIP_TRACK_KEYWORDS } from "@/utils/preset/skipKeywords";
+import { normalizeDiscoveryGenre } from "@/utils/discoveryGenre";
 
 /**
  * 对账有序集合：保留存档中仍有效的项（顺序不变），
@@ -170,6 +172,11 @@ export const useSettingsStore = defineStore(
       hideVipTag: false,
       hideQualityTag: false,
       showSubtitle: true,
+    });
+
+    /** 首页 */
+    const home = reactive<HomeSettings>({
+      discoveryGenre: "all",
     });
 
     /** 歌词 */
@@ -355,6 +362,7 @@ export const useSettingsStore = defineStore(
       appearance,
       player,
       preset,
+      home,
       lyric,
       system,
       isDesktopLyricOpen,
@@ -376,6 +384,17 @@ export const useSettingsStore = defineStore(
           preset: PresetSettings;
           player: PlayerSettings;
         };
+        // 发现歌单风格：存档出现已下架或非法值时回退全部 / 随机
+        // 持久层把 home 替换成 null 时 setup store 的代理与 $state 脱钩，
+        // 须重建共享响应式对象并同时绑定两处，UI 写入才能被持久化订阅捕获
+        const stateHome = (store.$state as { home?: HomeSettings }).home;
+        if (!stateHome || typeof stateHome !== "object") {
+          const fallback = reactive<HomeSettings>({ discoveryGenre: "all" });
+          (store.$state as { home: HomeSettings }).home = fallback;
+          (store as unknown as { home: HomeSettings }).home = fallback;
+        } else {
+          stateHome.discoveryGenre = normalizeDiscoveryGenre(stateHome.discoveryGenre);
+        }
         // 迁移各平台独立播放音质：旧全局具体选择只迁入其归属平台且已存条目优先，
         // 未配置平台读取 HQ 缺省；随后删除旧全局字段，避免残留数据绕过平台隔离
         const legacy = player as { songLevel?: unknown; songQualitySelection?: unknown };

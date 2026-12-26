@@ -378,7 +378,20 @@
       "partial": "{platforms} is unavailable. Other sources supplied more playlists",
       "shortfall": "{count} playlists are available. Refresh later for more",
       "empty": "No playlists available. Shuffle picks to try again",
-      "unchanged": "No new playlists found. Your current picks have been kept"
+      "unchanged": "No new playlists found. Your current picks have been kept",
+      "genreLabel": "Genre",
+      "genreHint": "Discover playlists by theme, not exact per-track genre tags",
+      "genre": {
+        "all": "All / Shuffle",
+        "pop": "Pop",
+        "rock": "Rock",
+        "folk": "Folk",
+        "electronic": "Electronic",
+        "instrumental": "Instrumental",
+        "hiphop": "Hip-Hop",
+        "classical": "Classical",
+        "jazz": "Jazz"
+      }
     }
   },
   "login": {
@@ -2697,6 +2710,7 @@
   },
   "stats": {
     "label": "Stats",
+    "loadFailed": "Failed to load statistics, try again later",
     "songs": "Songs",
     "albums": "Albums",
     "artists": "Artists",

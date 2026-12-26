@@ -5,6 +5,7 @@ import type { TransitionPreference } from "@shared/types/player";
 import { ALL_PLATFORMS } from "@shared/types/platform";
 import type { CjkTransformMode } from "@shared/types/opencc";
 import type { PlaybackQualityPreferences } from "@shared/utils/playbackQualityPreferences";
+import type { DiscoveryGenre } from "@/utils/discoveryGenre";
 
 /** 播放器背景类型 */
 export type PlayerBgType = "blur" | "solid" | "animation";
@@ -330,4 +331,10 @@ export interface PresetSettings {
   hideQualityTag: boolean;
   /** 显示歌曲副标题（别名） */
   showSubtitle: boolean;
+}
+
+/** 首页设置 */
+export interface HomeSettings {
+  /** 首页发现歌单的检索风格（歌单主题维度，非逐曲分类） */
+  discoveryGenre: DiscoveryGenre;
 }

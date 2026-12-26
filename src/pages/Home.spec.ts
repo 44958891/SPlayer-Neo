@@ -2,11 +2,13 @@
 import { config, flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, h, KeepAlive, nextTick, ref, type Component } from "vue";
 import { createMemoryHistory, createRouter, RouterView, type Router } from "vue-router";
+import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
 import { vTooltip } from "@/directives/tooltip";
 import type { CoverItem } from "@/types/artist";
 import zhCN from "@/i18n/locales/zh-CN.json";
+import { useSettingsStore } from "@/stores/settings";
 import Home from "./Home.vue";
 
 // 隔离测试环境无全局指令注册，本地注册避免 unresolved 告警
@@ -14,13 +16,20 @@ config.global.directives = { tooltip: vTooltip };
 
 const mocks = vi.hoisted(() => ({
   discover: {} as Record<string, unknown>,
+  /** 捕获 useHomeDiscover 收到的 genre 参数（computed ref） */
+  genreArg: undefined as { value: unknown } | undefined,
   navigate: vi.fn(),
   loadDiscover: vi.fn(),
   ensurePlaylists: vi.fn(),
   refreshPlaylists: vi.fn(),
   warning: vi.fn(),
 }));
-vi.mock("@/composables/home/useHomeDiscover", () => ({ useHomeDiscover: () => mocks.discover }));
+vi.mock("@/composables/home/useHomeDiscover", () => ({
+  useHomeDiscover: (genre?: { value: unknown }) => {
+    mocks.genreArg = genre;
+    return mocks.discover;
+  },
+}));
 vi.mock("@/composables/home/useHomeHeader", () => ({
   useHomeHeader: () => ({ greetingTitle: "Home", greetingSub: "", headerStats: [], load: vi.fn() }),
 }));
@@ -51,12 +60,32 @@ const playlist: CoverItem = {
   trackCount: 20,
 };
 
-/** 挂载真实首页，通过控件替身观察事件和状态 */
-const mountHome = (component: Component = Home, router?: Router) =>
-  mount(component, {
+/** settings store 初始化会订阅窗口 IPC，测试环境补最小桩件 */
+const noop = (): void => undefined;
+Object.assign(window, {
+  api: {
+    desktopLyric: { onConfigChange: vi.fn(() => noop) },
+    dynamicIsland: { onConfigChange: vi.fn(() => noop) },
+    window: {
+      onDesktopLyricVisibilityChange: vi.fn(() => noop),
+      onDynamicIslandVisibilityChange: vi.fn(() => noop),
+      onTaskbarLyricVisibilityChange: vi.fn(() => noop),
+      isDesktopLyricOpen: vi.fn(() => Promise.resolve(false)),
+      isDynamicIslandOpen: vi.fn(() => Promise.resolve(false)),
+      isTaskbarLyricOpen: vi.fn(() => Promise.resolve(false)),
+    },
+  },
+});
+
+/** 挂载真实首页，通过控件替身观察事件和状态；pinia 显式创建便于断言 store */
+const mountHome = (component: Component = Home, router?: Router) => {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  return mount(component, {
     global: {
       plugins: [
         createI18n({ legacy: false, locale: "zh-CN", messages: { "zh-CN": zhCN } }),
+        pinia,
         ...(router ? [router] : []),
       ],
       stubs: {
@@ -70,6 +99,12 @@ const mountHome = (component: Component = Home, router?: Router) =>
           props: ["disabled"],
           template: '<button :disabled="disabled"><slot name="icon"/><slot/></button>',
         },
+        SPopselect: {
+          props: ["modelValue", "options"],
+          emits: ["update:modelValue"],
+          template:
+            '<div><slot name="trigger" :selected="options.find((o) => o.value === modelValue)"/><button class="genre-option" v-for="o in options" :key="o.value" @click="$emit(\'update:modelValue\', o.value)">{{ o.label }}</button></div>',
+        },
         SImg: true,
         STag: true,
         SCard: true,
@@ -78,12 +113,16 @@ const mountHome = (component: Component = Home, router?: Router) =>
         SLoading: true,
         IconLucideRefreshCw: true,
         IconLucideHeadphones: true,
+        IconLucideMusic: true,
+        IconLucideChevronDown: true,
       },
     },
   });
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.genreArg = undefined;
   mocks.refreshPlaylists.mockResolvedValue(true);
   mocks.discover = {
     recommendPlaylists: ref([playlist]),
@@ -139,6 +178,43 @@ describe("首页发现歌单", () => {
     expect(wrapper.text()).toContain("发现歌单");
     expect(wrapper.text()).toContain("暂时无法获取歌单");
     expect(wrapper.find('[aria-label="随机换一批歌单"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("选择歌曲风格写入设置并传给发现区块，加载中仍可切换", async () => {
+    const wrapper = mountHome();
+    expect(mocks.genreArg?.value).toBe("all");
+    const popOption = wrapper.findAll("button.genre-option").find((b) => b.text() === "流行")!;
+    await popOption.trigger("click");
+    expect(useSettingsStore().home.discoveryGenre).toBe("pop");
+    expect(mocks.genreArg?.value).toBe("pop");
+    // 换一批加载中：风格触发器不禁用且可继续切换，刷新按钮保持禁用
+    (mocks.discover.playlistsLoading as ReturnType<typeof ref>).value = true;
+    await flushPromises();
+    expect(wrapper.get('[aria-label="随机换一批歌单"]').attributes("disabled")).toBeDefined();
+    const genreTrigger = wrapper.get('[aria-label="歌曲风格"]');
+    expect(genreTrigger.attributes("disabled")).toBeUndefined();
+    await wrapper
+      .findAll("button.genre-option")
+      .find((b) => b.text() === "爵士")!
+      .trigger("click");
+    expect(useSettingsStore().home.discoveryGenre).toBe("jazz");
+    expect(mocks.genreArg?.value).toBe("jazz");
+    wrapper.unmount();
+  });
+
+  it("发现工具栏窄窗口可换行，风格选择位于换一批左侧", async () => {
+    const wrapper = mountHome();
+    const section = wrapper.get('[aria-label="歌曲风格"]').element.closest("section")!;
+    const toolbar = section.querySelector(".flex-wrap.justify-between");
+    expect(toolbar).not.toBeNull();
+    const controls = section.querySelector(".flex-wrap.justify-end");
+    expect(controls).not.toBeNull();
+    const labels = Array.from(controls!.querySelectorAll("button")).map((button) =>
+      button.getAttribute("aria-label"),
+    );
+    expect(labels.indexOf("歌曲风格")).toBeGreaterThan(-1);
+    expect(labels.indexOf("歌曲风格")).toBeLessThan(labels.indexOf("随机换一批歌单"));
     wrapper.unmount();
   });
   it("首页滚动后打开歌单再返回，恢复独立滚动容器位置且保留原列表", async () => {

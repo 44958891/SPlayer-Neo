@@ -111,6 +111,42 @@ export const fetchDiscoveryPlaylistPool = async (
   return (body?.result ?? []).filter((raw) => !raw.name.includes("雷达")).map(playlistToCover);
 };
 
+/** 分类歌单原始结构（top_playlist 项） */
+interface RawCategoryPlaylist {
+  id: number | string;
+  name: string;
+  coverImgUrl?: string;
+  trackCount?: number;
+  creator?: { nickname?: string };
+}
+
+/**
+ * 发现歌单分类候选页
+ * 走官方分类标签页 top_playlist（匿名可用、与登录态无关），cat 为服务端真实筛选
+ * @param cat - 网易官方分类名（discoveryGenre 的 neteaseCat）
+ * @param limit - 页大小
+ * @param offset - 偏移量
+ * @returns 候选列表与分类内总数 total（供分页估算）
+ */
+export const fetchNeteaseCategoryPlaylists = async (
+  cat: string,
+  limit: number,
+  offset: number,
+): Promise<{ items: CoverItem[]; total?: number }> => {
+  const body = await neteaseApi.top_playlist<{
+    playlists?: RawCategoryPlaylist[];
+    total?: number;
+  }>({ cat, order: "hot", limit, offset });
+  const items = (body?.playlists ?? []).map((raw) => ({
+    id: String(raw.id),
+    title: raw.name,
+    cover: withPicSize(raw.coverImgUrl),
+    subtitle: raw.creator?.nickname || undefined,
+    trackCount: raw.trackCount ?? 0,
+  }));
+  return { items, total: body?.total };
+};
+
 /** 雷达歌单固定 id（私人 / 会员 / 时光 / 乐迷 / 宝藏 / 新歌 / 神秘） */
 const RADAR_PLAYLIST_IDS = [
   "3136952023",
