@@ -11,13 +11,12 @@
 
 import { callMigu } from "@main/apis/migu";
 import { pickBestCandidate, buildLyricSearchKeyword, type LyricCandidate } from "./utils";
-import { setCachedLyric } from "@main/database/lyricCache";
 import { buildFingerprint, getMatchedId, setMatchedId } from "@main/database/lyricMatchCache";
 import { coreLog } from "@main/utils/logger";
 import type { LyricMatchResult } from "@shared/types/lyrics";
 import type { Track } from "@shared/types/player";
-import type { MgSearchResponse, MgSong } from "@shared/utils/migu/config";
-import { mgCover, mgDuration, mgIsVip } from "@shared/utils/migu/config";
+import type { MgSearchResponse } from "@shared/utils/migu/config";
+import { mgDuration } from "@shared/utils/migu/config";
 
 /** 抓取 OSS 上的 LRC 文本 */
 const fetchLyricUrl = async (lyricUrl: string): Promise<string | null> => {
@@ -48,10 +47,39 @@ const toResult = (content: string): LyricMatchResult => ({
 });
 
 /**
- * 按 id 取歌词：咪咕无此能力（需要搜索或 lyricUrl），返回 null
- * @param _id - 咪咕歌曲 id（未使用）
+ * 按 id 取歌词：咪咕没有纯 id 接口，手动匹配的 id 实为候选的 lyricUrl，
+ * 与模糊匹配缓存里存的 platformId 一致；非 URL 的 id 无法取词，返回 null
+ * @param id - 咪咕歌曲的 lyricUrl
  */
-export const getByPlatformId = async (_id: string): Promise<LyricMatchResult | null> => null;
+export const getByPlatformId = async (id: string): Promise<LyricMatchResult | null> => {
+  if (!/^https?:\/\//.test(id)) return null;
+  const content = await fetchLyricUrl(id);
+  return content ? toResult(content) : null;
+};
+
+/**
+ * 搜索歌词候选，id 用 lyricUrl 承载（手动匹配与缓存统一按 lyricUrl 索引）
+ * @param keyword - 搜索关键词
+ * @returns 归一化后的候选列表
+ */
+export const searchCandidates = async (
+  keyword: string,
+): Promise<LyricCandidate<{ lyricUrl: string }>[]> => {
+  const body = await callMigu<MgSearchResponse>("search", {
+    keywords: keyword,
+    type: "song",
+    limit: 25,
+  });
+  return (body.songResultData?.result ?? [])
+    .filter((song) => song.lyricUrl)
+    .map((song) => ({
+      name: song.name,
+      artist: (song.singers ?? []).map((artist) => artist.name).join("/"),
+      album: song.albums?.[0]?.name,
+      duration: mgDuration(song),
+      extra: { lyricUrl: song.lyricUrl! },
+    }));
+};
 
 /** 按 Track 元数据搜索：search → 挑最佳 → 抓 lyricUrl */
 export const getByQuery = async (track: Track): Promise<LyricMatchResult | null> => {
@@ -66,27 +94,9 @@ export const getByQuery = async (track: Track): Promise<LyricMatchResult | null>
   const keyword = buildLyricSearchKeyword(track);
   if (!keyword) return null;
 
-  const candidates: LyricCandidate<MgSong>[] = [];
+  let candidates: LyricCandidate<{ lyricUrl: string }>[];
   try {
-    const body = await callMigu<MgSearchResponse>("search", {
-      keywords: keyword,
-      type: "song",
-      limit: 25,
-    });
-    for (const song of body.songResultData?.result ?? []) {
-      if (!song.lyricUrl) continue;
-      const cover = mgCover(song.imgItems, "02");
-      candidates.push({
-        name: song.name,
-        artist: (song.singers ?? []).map((artist) => artist.name).join("/"),
-        album: song.albums?.[0]?.name,
-        duration: mgDuration(song),
-        extra: song,
-      });
-      coreLog.info(
-        `[lyric:migu] candidate "${song.name}" ${mgIsVip(song) ? "vip" : "free"} cover=${cover ? "yes" : "no"}`,
-      );
-    }
+    candidates = await searchCandidates(keyword);
   } catch (err) {
     coreLog.warn(`[lyric:migu] search("${keyword}") failed:`, err);
     return null;
@@ -101,6 +111,5 @@ export const getByQuery = async (track: Track): Promise<LyricMatchResult | null>
   const content = await fetchLyricUrl(lyricUrl);
   if (!content) return null;
   setMatchedId(fingerprint, "migu", lyricUrl);
-  setCachedLyric("migu", lyricUrl, toResult(content));
   return toResult(content);
 };

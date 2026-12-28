@@ -22,6 +22,7 @@ import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { formatTime } from "@/utils/time";
 import { formatFileSize } from "@/utils/format";
 import { buildLocalMatchIndex, findLocalMatch, type LocalMatchIndex } from "@/utils/localMatch";
+import { buildAlbumDiscs, buildDiscLayout, discItemHeights } from "@/utils/albumDiscs";
 import { useLibraryStore } from "@/stores/library";
 import QualityTag from "@/components/ui/QualityTag.vue";
 import { openMv } from "@/services/mvNavigation";
@@ -30,6 +31,7 @@ import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import * as player from "@/core/player";
 import IconArrowUpDown from "~icons/lucide/arrow-up-down";
 import IconArrowUpAz from "~icons/lucide/arrow-up-az";
+import IconLucideDisc3 from "~icons/lucide/disc-3";
 import IconLucideListEnd from "~icons/lucide/list-end";
 import IconLucideListPlus from "~icons/lucide/list-plus";
 import IconLucideListMinus from "~icons/lucide/list-minus";
@@ -237,12 +239,29 @@ const filteredItems = computed(() => {
   });
 });
 
-/** 排序后列表（与播放全部共用同一套排序规则） */
-const sortedItems = computed(() =>
-  props.enableSort
-    ? sortTracks(filteredItems.value, sortField.value, sortOrder.value)
-    : filteredItems.value,
+/** 多碟分组信息：仅专辑上下文且存在至少两个有效碟号时启用 */
+const albumDiscs = computed(() =>
+  props.collectionType === "album" ? buildAlbumDiscs(props.items) : null,
 );
+
+/** 分碟布局：用户排序激活时不分组，不打乱标题序/自定义序 */
+const discLayout = computed(() =>
+  albumDiscs.value
+    ? buildDiscLayout(
+        albumDiscs.value,
+        filteredItems.value,
+        props.enableSort && sortField.value !== "none",
+      )
+    : null,
+);
+
+/** 排序后列表（分碟态直接采用分组顺序，与播放全部/批量队列一致） */
+const sortedItems = computed(() => {
+  if (discLayout.value) return discLayout.value.items;
+  return props.enableSort
+    ? sortTracks(filteredItems.value, sortField.value, sortOrder.value)
+    : filteredItems.value;
+});
 
 /** 当前播放歌曲在过滤后列表中的索引 */
 const playingIndex = computed(() => {
@@ -255,7 +274,15 @@ const virtualListRef = shallowRef<SVirtualListExposed | null>(null);
 
 /** 定位到当前播放歌曲 */
 const scrollToPlaying = (): void => {
-  if (playingIndex.value >= 0) virtualListRef.value?.scrollToIndex(playingIndex.value);
+  if (playingIndex.value < 0) return;
+  const list = virtualListRef.value;
+  if (!list) return;
+  // 非 header 行上移一个标题行高度，避免被吸顶标题遮挡
+  if (discLayout.value && !discLayout.value.headers.has(playingIndex.value)) {
+    list.scrollTo(Math.max(0, list.getItemTop(playingIndex.value) - DISC_HEADER_HEIGHT));
+    return;
+  }
+  list.scrollToIndex(playingIndex.value);
 };
 
 /** 当前滚动位置 */
@@ -268,6 +295,48 @@ const onScroll = (event: Event): void => {
   scrollTop.value = (event.target as HTMLElement).scrollTop;
   emit("scroll", event);
 };
+
+/** 各碟片区块在列表坐标系中的顶部偏移，驱动滚动吸顶 */
+const discSections = computed(() => {
+  const layout = discLayout.value;
+  if (!layout) return [];
+  const sections: Array<{ disc: number | null; count: number; top: number }> = [];
+  let order = 0;
+  for (const [startIndex, header] of layout.headers) {
+    sections.push({
+      disc: header.disc,
+      count: header.count,
+      top: startIndex * rowHeight.value + order * DISC_HEADER_HEIGHT,
+    });
+    order++;
+  }
+  return sections;
+});
+
+/** 当前吸顶的碟片序号，-1 表示无吸顶 */
+const stickyDiscIndex = computed(() => {
+  const sections = discSections.value;
+  if (!sections.length || scrollTop.value <= 0) return -1;
+  for (let i = sections.length - 1; i >= 0; i--) {
+    if (sections[i].top <= scrollTop.value) return i;
+  }
+  return 0;
+});
+
+/** 吸顶标题被下一碟推挤时的上移偏移，仅下一碟进入顶部区间时非零 */
+const stickyDiscOffset = computed(() => {
+  const index = stickyDiscIndex.value;
+  if (index < 0) return 0;
+  const next = discSections.value[index + 1];
+  if (!next) return 0;
+  const distance = next.top - scrollTop.value;
+  return distance < DISC_HEADER_HEIGHT ? distance - DISC_HEADER_HEIGHT : 0;
+});
+
+/** 当前吸顶显示的碟片信息 */
+const stickyDiscHeader = computed(() =>
+  stickyDiscIndex.value >= 0 ? discSections.value[stickyDiscIndex.value] : null,
+);
 
 /** 批量操作 */
 const batch = useMultiSelect(sortedItems, {
@@ -282,6 +351,33 @@ const { deleteConfirmOpen, deleteDialogTitle, deleteDialogContent } = batch;
 
 /** 是否使用紧凑列表样式 */
 const isCompactList = computed(() => settings.appearance.songListStyle === "compact");
+
+/** 歌曲行高（与模板行样式一致：紧凑 56px，常规 76px + 12px 底距） */
+const rowHeight = computed(() => (isCompactList.value ? 56 : 88));
+
+/** 碟片标题行高度（h-8 + pb-1） */
+const DISC_HEADER_HEIGHT = 36;
+
+/** 分碟态每行精确高度（每碟首曲行额外含标题行） */
+const discRowHeights = computed(() =>
+  discLayout.value
+    ? discItemHeights(discLayout.value, rowHeight.value, DISC_HEADER_HEIGHT)
+    : undefined,
+);
+
+/** 碟片标题行样式（与歌曲行左右结构对齐） */
+const discHeaderClass = computed(() =>
+  isCompactList.value
+    ? "mx-3 pl-3 pr-4 h-8 rounded-lg bg-on-surface/[0.04] flex items-center gap-3 text-on-surface-variant"
+    : "mx-3 pl-3 pr-6 h-8 rounded-lg bg-on-surface/[0.04] flex items-center gap-3 text-on-surface-variant border-2 border-solid border-transparent",
+);
+
+/**
+ * 碟片标题文案
+ * @param disc - 碟号（null 表示未知碟号）
+ */
+const discTitle = (disc: number | null): string =>
+  disc === null ? t("collection.discUnknown") : t("collection.disc", { disc });
 
 /**
  * 计算歌曲行样式
@@ -331,6 +427,10 @@ const {
 const tagEditorOpen = ref(false);
 const tagEditorTrack = shallowRef<Track | null>(null);
 
+/** 云盘歌曲信息纠错弹窗 */
+const cloudMatchOpen = ref(false);
+const cloudMatchTrack = shallowRef<Track | null>(null);
+
 /** 手动换源弹窗 */
 const sourceSwitchOpen = ref(false);
 const sourceSwitchTrack = shallowRef<Track | null>(null);
@@ -348,6 +448,10 @@ const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(co
   onRemove: (track) => batch.requestDelete([track], "remove"),
   onDeleteFile: (track) => batch.requestDelete([track], "file"),
   onRemoveFromCloud: (track) => batch.requestDelete([track], "cloud"),
+  onCloudMatch: (track) => {
+    cloudMatchTrack.value = track;
+    cloudMatchOpen.value = true;
+  },
   onSwitchSource: (track) => {
     sourceSwitchTrack.value = track;
     sourceSwitchOpen.value = true;
@@ -425,10 +529,11 @@ defineExpose({
       <SVirtualList
         ref="virtualListRef"
         :items="sortedItems"
-        :item-height="isCompactList ? 56 : 88"
+        :item-height="rowHeight"
+        :item-fixed="!discLayout"
+        :exact-item-heights="discRowHeights"
         :padding-bottom="isFloatingPlayerBar ? PLAYER_BAR_GAP : 80"
         :get-item-key="(item: Track) => item.id"
-        item-fixed
         height="100%"
         @scroll="onScroll"
         @reach-bottom="emit('reachBottom')"
@@ -621,8 +726,46 @@ defineExpose({
             </div>
           </div>
         </template>
+        <!-- 滚动吸顶碟片标题 -->
+        <template v-if="stickyDiscHeader" #sticky>
+          <div
+            class="mr-1.5 pb-1 bg-app"
+            :style="
+              stickyDiscOffset ? { transform: `translateY(${stickyDiscOffset}px)` } : undefined
+            "
+          >
+            <div :class="discHeaderClass">
+              <div v-if="showIndex" class="w-8 shrink-0" />
+              <IconLucideDisc3 class="size-4 shrink-0 text-primary/70" aria-hidden="true" />
+              <h2 class="min-w-0 flex-1 truncate text-sm font-semibold leading-4">
+                {{ discTitle(stickyDiscHeader.disc) }}
+              </h2>
+              <span
+                class="shrink-0 text-xs leading-4 whitespace-nowrap tabular-nums text-on-surface-variant/50"
+                :class="showDuration || showSize ? 'w-16 text-center' : ''"
+              >
+                {{ t("common.totalSongs", { count: stickyDiscHeader.count }) }}
+              </span>
+            </div>
+          </div>
+        </template>
         <!-- 列表项 -->
         <template #default="{ item, index }: { item: Track; index: number }">
+          <div v-if="discLayout?.headers.has(index)" class="pb-1">
+            <div :class="discHeaderClass">
+              <div v-if="showIndex" class="w-8 shrink-0" />
+              <IconLucideDisc3 class="size-4 shrink-0 text-primary/70" aria-hidden="true" />
+              <h2 class="min-w-0 flex-1 truncate text-sm font-semibold leading-4">
+                {{ discTitle(discLayout.headers.get(index)!.disc) }}
+              </h2>
+              <span
+                class="shrink-0 text-xs leading-4 whitespace-nowrap tabular-nums text-on-surface-variant/50"
+                :class="showDuration || showSize ? 'w-16 text-center' : ''"
+              >
+                {{ t("common.totalSongs", { count: discLayout.headers.get(index)!.count }) }}
+              </span>
+            </div>
+          </div>
           <div :class="isCompactList ? 'px-3' : 'px-3 pb-3'">
             <div
               data-song-item
@@ -665,7 +808,9 @@ defineExpose({
                     class="font-bold tabular-nums group-hover:opacity-0 transition-opacity duration-300"
                     :class="isCompactList ? 'text-xs' : 'text-sm'"
                   >
-                    {{ index + 1 }}
+                    {{
+                      discLayout ? (albumDiscs?.trackNumbers.get(item.id) ?? index + 1) : index + 1
+                    }}
                   </span>
                   <IconLucideMusic
                     v-else
@@ -699,6 +844,15 @@ defineExpose({
                     >
                       {{ item.title }}
                     </span>
+                    <IconSpExplicit
+                      v-if="item.explicit && !settings.preset.hideExplicitTag"
+                      :aria-label="t('songList.explicitTagLabel')"
+                      class="shrink-0 self-center"
+                      :class="[
+                        isCompactList ? 'size-3.5' : 'size-4',
+                        playingId === item.id ? 'text-primary/60' : 'text-on-surface-variant/55',
+                      ]"
+                    />
                     <IconLucideCloud
                       v-if="item.cloud"
                       class="size-3.5 shrink-0 self-center"
@@ -911,5 +1065,7 @@ defineExpose({
     <TagEditorDialog v-model:open="tagEditorOpen" :track="tagEditorTrack" />
     <!-- 手动换源 -->
     <SourceSwitchDialog v-model:open="sourceSwitchOpen" :track="sourceSwitchTrack" />
+    <!-- 云盘歌曲信息纠错 -->
+    <CloudMatchDialog v-model:open="cloudMatchOpen" :track="cloudMatchTrack" />
   </div>
 </template>

@@ -151,6 +151,14 @@ const toSearchRequest = (request: ArtistAvatarQueueRequest): ArtistAvatarSearchR
   sourceMode: "auto",
 });
 
+/** 合法的平台身份集合（与 provider 启用源一致） */
+const KNOWN_PLATFORMS = new Set<KnownArtistIdentity["platform"]>([
+  "netease",
+  "qqmusic",
+  "kugou",
+  "kuwo",
+]);
+
 /**
  * 校验 renderer 提供的已知身份：平台必须合法且 id 为非空字母数字串
  * @param identity - 已知身份
@@ -160,7 +168,7 @@ const sanitizeIdentity = (
   identity: KnownArtistIdentity | undefined,
 ): KnownArtistIdentity | undefined => {
   if (!identity) return undefined;
-  if (identity.platform !== "netease" && identity.platform !== "qqmusic") return undefined;
+  if (!KNOWN_PLATFORMS.has(identity.platform)) return undefined;
   const id = typeof identity.id === "string" ? identity.id.trim() : "";
   if (!/^[0-9a-zA-Z]{1,64}$/.test(id)) return undefined;
   return { platform: identity.platform, id };
@@ -253,7 +261,11 @@ const runPipeline = async (
         let candidate: ArtistAvatarCandidate | null = null;
         if (identity) {
           try {
-            candidate = await resolvePreferredAvatar(identity);
+            // 酷我凭 id 无法直链，携带名字提示供回查；其余源忽略该提示
+            candidate = await resolvePreferredAvatar(identity, {
+              name: request.name,
+              aliases: request.aliases,
+            });
           } catch (error) {
             if (!(error instanceof ProviderNetworkError)) {
               libraryLog.warn(`[artist-avatar] known 直取异常 [${key}]:`, error);
@@ -397,7 +409,14 @@ export const queueArtistAvatars = (requests: ArtistAvatarQueueRequest[]): number
     if (!row) row = ensureArtistAvatarRow(item.key, item.request.name);
     const pending = inFlight.has(item.key) || queuedKeys.has(item.key);
     if (pending) {
-      // 同名在途/已排队：完成时统一发终态，无需重复入队
+      // 单条解析不一定广播，队列合并它时必须自行登记终态回执
+      const task = inFlight.get(item.key);
+      if (task) {
+        void task.then((record) => {
+          const latest = record ?? getArtistAvatarRow(item.key);
+          if (latest) emitResolved("status" in latest ? latest : toTerminalRecord(latest));
+        });
+      }
       continue;
     }
     const action = decideAvatarAction(
@@ -565,7 +584,10 @@ export const applyArtistAvatarCandidate = async (
   try {
     await semaphore.acquire();
     try {
-      const resolved = await resolvePreferredAvatar(identity);
+      // 酷我凭 id 无法直链，携带名字提示供回查；其余源忽略该提示
+      const resolved = await resolvePreferredAvatar(identity, {
+        name: item.request.name,
+      });
       if (!resolved?.avatar) throw new Error("候选头像不可用");
       let bytes: Buffer;
       try {

@@ -1,5 +1,6 @@
 import type {
   PlayerSettings,
+  PlayerLayout,
   LyricSettings,
   AppearanceSettings,
   SidebarNavGroup,
@@ -126,10 +127,17 @@ export const useSettingsStore = defineStore(
       rememberCloseChoice: false,
       fontFamily: "",
       showPerformanceMonitor: false,
+      reduceMotion: false,
+      seamlessTransition: false,
       liquidThemeReveal: true,
       liquidThemeSound: false,
       liquidThemeVolume: 0.5,
     });
+
+    /** 应用内减弱动画与系统减弱动画偏好的合并结果 */
+    const reducedMotion = computed(
+      () => appearance.reduceMotion || usePreferredReducedMotion().value === "reduce",
+    );
 
     /** 播放器 */
     const player = reactive<PlayerSettings>({
@@ -140,7 +148,14 @@ export const useSettingsStore = defineStore(
       playerBgRenderScale: 0.5,
       playerBgFreezeOnPause: false,
       playerBgBeat: false,
-      coverLayout: "default",
+      playerBgTitaniumPaletteAlgorithm: "auto",
+      playerBgTitaniumGrain: 0.7,
+      playerBgTitaniumSparkle: 0.75,
+      playerBgTitaniumSheen: 0.5,
+      playerBgTitaniumMetalness: 0.35,
+      playerBgTitaniumCrestShiftMs: 2000,
+      playerBgTitaniumDithering: true,
+      layout: "classic",
       coverLyricRatio: 0.45,
       autoCenterCover: true,
       showPlaybackSource: false,
@@ -159,9 +174,11 @@ export const useSettingsStore = defineStore(
       showProgressLyric: false,
       snapToLyric: false,
       showLyricInBar: true,
+      barLyricMode: "translation",
       preloadNextTrack: false,
       transitionMode: "none",
       transitionPreference: "standard",
+      automixCrossfadeFallback: true,
       searchPlayBehavior: "current",
     });
 
@@ -171,6 +188,7 @@ export const useSettingsStore = defineStore(
       skipTrackKeywords: [...DEFAULT_SKIP_TRACK_KEYWORDS],
       hideVipTag: false,
       hideQualityTag: false,
+      hideExplicitTag: false,
       showSubtitle: true,
     });
 
@@ -187,9 +205,12 @@ export const useSettingsStore = defineStore(
       smartPreferOnline: false,
       preferPluginLyric: false,
       detectBackgroundLyrics: true,
+      autoGenerateWordByWord: false,
       cjkTransform: "none",
       adaptiveFontSize: true,
       fontSize: 48,
+      translationFontSizeFollowMain: true,
+      translationFontSize: 24,
       fontWeight: 700,
       lyricBlendMode: "normal",
       fontFamily: "",
@@ -204,6 +225,7 @@ export const useSettingsStore = defineStore(
       enableScale: true,
       bgAlwaysBelow: false,
       enableWordHighlight: true,
+      enableBalancedWrap: true,
       enableFloatAnimation: false,
       enableEmphasizeEffect: false,
       enableBlur: false,
@@ -360,6 +382,7 @@ export const useSettingsStore = defineStore(
     return {
       locale,
       appearance,
+      reducedMotion,
       player,
       preset,
       home,
@@ -404,16 +427,30 @@ export const useSettingsStore = defineStore(
         );
         delete legacy.songQualitySelection;
         delete legacy.songLevel;
-        if (player.transitionMode !== "crossfade") player.transitionMode = "none";
+        if (player.transitionMode !== "crossfade" && player.transitionMode !== "automix")
+          player.transitionMode = "none";
         if (
           player.transitionPreference !== "conservative" &&
           player.transitionPreference !== "eager"
         ) {
           player.transitionPreference = "standard";
         }
+        if (typeof player.automixCrossfadeFallback !== "boolean")
+          player.automixCrossfadeFallback = true;
         if (typeof lyric.detectBackgroundLyrics !== "boolean") {
           lyric.detectBackgroundLyrics = true;
         }
+        // 流体背景渲染器：pixi 已移除，存档残留值回退 mesh
+        if (!["mesh", "isolation", "titanium"].includes(player.playerBgRenderer)) {
+          player.playerBgRenderer = "mesh";
+        }
+        // 旧版全屏封面布局迁移：fullscreen → fullCover 布局，非法值回退经典
+        const legacyCoverLayout = (player as { coverLayout?: unknown }).coverLayout;
+        const layoutValues: PlayerLayout[] = ["classic", "fullCover", "fullLyric", "apple"];
+        if (!layoutValues.includes(player.layout)) {
+          player.layout = legacyCoverLayout === "fullscreen" ? "fullCover" : "classic";
+        }
+        delete (player as { coverLayout?: unknown }).coverLayout;
         if (!Array.isArray(preset.skipTrackKeywords)) {
           preset.skipTrackKeywords = [...DEFAULT_SKIP_TRACK_KEYWORDS];
         }

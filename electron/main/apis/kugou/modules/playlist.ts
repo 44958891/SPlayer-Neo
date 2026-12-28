@@ -8,6 +8,7 @@
  */
 
 import { decodeName, fillCover } from "../core/config";
+import { isExplicitLabel, stripExplicitLabel } from "@shared/utils/explicit";
 import { kgGatewayRequest, kgRequest } from "../core/request";
 import type { KGModule, KGSong, Quality } from "../core/types";
 
@@ -47,6 +48,8 @@ interface RawSpecialSong {
   trans_param?: {
     union_cover?: string;
     pay_block_tpl?: number;
+    /** 歌名后缀（如 "(Explicit)"、"(Live)"） */
+    songname_suffix?: string;
   };
 }
 
@@ -105,13 +108,16 @@ const normalizeSpecialSong = (raw: RawSpecialSong, fallbackCover?: string): KGSo
   const filename = raw.filename || "";
   const artistName = formatArtist(filename, raw.singername);
   const artists = artistName ? artistName.split(" / ").map((name) => ({ id: name, name })) : [];
+  const rawName = formatSongName(filename, raw.songname);
+  const explicit = isExplicitLabel(trans.songname_suffix) || isExplicitLabel(rawName);
 
   return {
     id: String(raw.audio_id || raw.hash || ""),
     audioId: raw.audio_id ?? 0,
     albumAudioId: raw.album_audio_id,
     hash: raw.hash ?? "",
-    name: formatSongName(filename, raw.songname),
+    name: explicit ? stripExplicitLabel(rawName) : rawName,
+    explicit: explicit || undefined,
     artist: artistName,
     artists,
     album: decodeName(raw.album_name ?? ""),

@@ -141,6 +141,37 @@ describe("歌手头像解析编排", () => {
     expect(store.getArtistAvatarRecord("artist-9")?.revision).toBe(11);
   });
 
+  it("86 项批量中缓存更新和 pending lookup 不会静默丢失终态", async () => {
+    const store = useLibraryStore();
+    const names = Array.from({ length: 86 }, (_, index) => `batch-${index}`);
+    const settled = new Set<string>();
+    onResolved((rec) => settled.add(rec.key));
+    startBatch(names);
+    // 四项在途时，其余记录被并行 lookup 更新
+    store.applyArtistAvatarRecord(record({ key: names[4], status: "ready" }));
+    store.applyArtistAvatarRecord(record({ key: names[5], status: "pending" }));
+    for (const key of names) {
+      if (key !== names[4]) emitResolved(record({ key, status: "missing", revision: 2 }));
+    }
+    await flush();
+    const sent = mocks.queue.mock.calls.map((call) => call[0][0].name);
+    expect(sent).toContain(names[5]);
+    expect(sent).not.toContain(names[4]);
+    expect(settled.size).toBe(86);
+    expect(getQueueState()).toEqual({ pending: 0, outstanding: 0 });
+  });
+
+  it("缺图终态引发可见列表重算时不循环入队，手动批量仍可重试", async () => {
+    enqueueMissing(["a"]);
+    emitResolved(record({ key: "a", status: "missing" }));
+    for (let index = 0; index < 20; index += 1) enqueueMissing(["a"]);
+    await flush();
+    expect(mocks.queue).toHaveBeenCalledTimes(1);
+    startBatch(["a"]);
+    await flush();
+    expect(mocks.queue).toHaveBeenCalledTimes(2);
+  });
+
   it("终态事件按 key 结算，fan-out 给订阅者", async () => {
     const seen: string[] = [];
     onResolved((rec) => seen.push(rec.key));
@@ -257,6 +288,19 @@ describe("歌手头像解析编排", () => {
     expect(second.representativeTracks).toEqual([
       { name: "其余", album: "专辑三", duration: 200000 },
     ]);
+  });
+
+  it("合并大小写歌手后同曲仅提供一条代表歌曲证据", async () => {
+    const song = track("同一首", "BY2", "专辑", 240000);
+    song.artists.push({ name: "By2" });
+    useLibraryStore().tracks = [song, track("另一首", "By2", "专辑", 200000)];
+    enqueueMissing(["BY2"]);
+    await flush();
+    expect(
+      mocks.queue.mock.calls[0][0][0].representativeTracks.map(
+        (item: { name: string }) => item.name,
+      ),
+    ).toEqual(["同一首", "另一首"]);
   });
 
   it("stale 可见刷新：未锁定 stale 走可见入队与歌手页解析，批量补齐口径不含 stale", async () => {

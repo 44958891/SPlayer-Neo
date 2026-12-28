@@ -34,13 +34,17 @@ const pathKey = (value: string): string => {
  */
 export const scannedToUpsert = (track: JsScannedTrack): UpsertTrack => {
   const id = createHash("sha256").update(track.path).digest("hex").slice(0, 16);
+  // 年份随 album JSON 持久化（无专辑名时不虚构 album，年份随之省略）
+  const album = parseAlbum(track.album ?? "");
   return {
     id,
     path: track.path,
     title: track.title || track.path.split(/[/\\]/).pop() || track.path,
     track: track.track,
+    disc: track.disc,
+    genre: track.genre,
     artists: parseArtists(track.artist ?? ""),
-    album: parseAlbum(track.album ?? ""),
+    album: album ? { ...album, year: track.year ?? album.year } : undefined,
     duration: toMs(track.duration),
     cover: toCacheUrl(track.cover),
     codec: track.codec,

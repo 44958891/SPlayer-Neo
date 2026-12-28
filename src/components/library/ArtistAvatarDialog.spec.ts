@@ -283,6 +283,33 @@ describe("歌手头像对话框", () => {
     expect(successSpy.mock.calls[0][0]).toContain("1");
   });
 
+  it("批量结果区分网络失败、无匹配与无效图片", async () => {
+    const wrapper = mountDialog({
+      mode: "batch",
+      artistName: undefined,
+      artists: [
+        { name: "甲", trackCount: 1 },
+        { name: "乙", trackCount: 1 },
+        { name: "丙", trackCount: 1 },
+      ],
+    });
+    await flushPromises();
+    const onResolvedCb = mocks.onResolved.mock.calls[0][0] as (rec: ArtistAvatarRecord) => void;
+    for (const [name, missReason] of [
+      ["甲", "network"],
+      ["乙", "not-found"],
+      ["丙", "invalid"],
+    ] as const) {
+      const value = record({ key: name, name, status: "missing", missReason });
+      await applyStore(value);
+      onResolvedCb(value);
+    }
+    await flushPromises();
+    expect(wrapper.text()).toContain("请求失败，稍后重试");
+    expect(wrapper.text()).toContain("头像内容无效");
+    expect(wrapper.findAll(".stag-stub").filter((tag) => tag.text() === "未找到")).toHaveLength(1);
+  });
+
   it("关闭运行中的 batch 恰好取消一次且不再重启", async () => {
     const wrapper = mountDialog({
       mode: "batch",

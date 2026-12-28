@@ -76,6 +76,7 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "cloud_pub",
   "cloud_upload_check_v2",
   "cloud_song_import",
+  "cloud_match",
   "album_sub",
   "playmode_intelligence",
   "personal_fm",

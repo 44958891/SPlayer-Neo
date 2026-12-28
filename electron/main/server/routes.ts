@@ -87,5 +87,10 @@ export const buildRoutes = (): Hono => {
     return c.json({ ok: true });
   });
 
+  api.post("/toggle-like", (c) => {
+    playerControl.toggleLike();
+    return c.json({ ok: true });
+  });
+
   return api;
 };

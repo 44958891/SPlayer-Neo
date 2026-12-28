@@ -197,6 +197,37 @@ describe("头像解析引擎行为", () => {
     expect(imageState.committed).toEqual([{ filename: "netease-1-abc.jpg", previous: null }]);
   });
 
+  it("批量合并单条在途解析仍广播终态，后续目标继续完成", async () => {
+    const search = deferred<unknown>();
+    providerState.impls.set("单条在途", search.promise);
+    const direct = resolveArtistAvatar({ name: "单条在途" });
+    await settle();
+    queueArtistAvatars([{ name: "单条在途" }, { name: "后续" }]);
+    search.resolve({ candidates: [], ambiguous: false });
+    await direct;
+    await waitForEvents(2);
+    expect(emitted.map((item) => item.key).sort()).toEqual(["单条在途", "后续"].sort());
+    expect(emitted.every((item) => item.status !== "pending")).toBe(true);
+    expect(providerState.calls.filter((call) => call === "search:单条在途")).toHaveLength(1);
+  });
+
+  it("86 项含退避缓存的逐条提交不会阻塞后续网络解析", async () => {
+    const insert = state.db!.prepare(
+      "INSERT INTO artist_avatars (key,name,revision,next_attempt_at,miss_reason) VALUES (?,?,3,?,?)",
+    );
+    const names = Array.from({ length: 86 }, (_, index) => `mixed-${index}`);
+    for (const [index, name] of names.entries()) {
+      insert.run(name, name, index < 6 ? Date.now() + 60_000 : 0, "network");
+    }
+    for (const name of names) {
+      queueArtistAvatars([{ name }]);
+      for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
+    }
+    await waitForEvents(86);
+    expect(new Set(emitted.map((item) => item.key)).size).toBe(86);
+    expect(providerState.calls.length).toBe(80);
+  });
+
   it("缓存命中入队立即发终态（不挂前端进度）", async () => {
     queueArtistAvatars([{ name: "已缓存" }]);
     // 无 provider 编程结果 → 走完管线 miss；此处验证队列路径最终必发事件

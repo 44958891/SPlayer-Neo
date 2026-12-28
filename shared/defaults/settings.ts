@@ -41,6 +41,7 @@ export const defaultSystemConfig: SystemConfig = {
     scanDirs: [],
   },
   desktopLyric: {
+    orientation: "horizontal",
     fontSize: 24,
     fontWeight: 600,
     fontFamily: "",
@@ -48,7 +49,6 @@ export const defaultSystemConfig: SystemConfig = {
     doubleLine: true,
     align: "center",
     wordByWord: true,
-    autoGenerateWordByWord: true,
     playedColor: "rgb(254, 121, 113)",
     unplayedColor: "rgb(255, 255, 255)",
     strokeColor: "rgba(0, 0, 0, 0.5)",
@@ -100,8 +100,8 @@ export const defaultSystemConfig: SystemConfig = {
     amllDbServer: "https://amlldb.bikonoo.com/%p/%s.ttml",
   },
   localLyric: {
-    enableLocalTTMLOverride: false,
-    repoDir: "",
+    enableLocalLyricOverride: false,
+    repoDirs: [],
   },
   cache: {
     dir: null,
@@ -110,6 +110,11 @@ export const defaultSystemConfig: SystemConfig = {
       cacheStreaming: false,
       sizeLimitGb: 10,
     },
+  },
+  motionCover: {
+    enabled: false,
+    sourcePriority: ["netease"],
+    cacheLimitMb: 512,
   },
   download: {
     enabled: false,

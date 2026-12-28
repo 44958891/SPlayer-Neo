@@ -31,6 +31,8 @@ type QueueErrorListener = (key: string) => void;
 let pendingQueue: ArtistAvatarQueueRequest[] = [];
 /** 已发主进程未收到终态的 key 集合（同名单飞） */
 const outstanding = new Set<string>();
+/** 可见调度收到无图终态后短暂冷却，避免记录更新触发列表重算并循环入队 */
+const visibleRetryAt = new Map<string, number>();
 /** 会话级事件订阅只装一次，deactivate 不解除 */
 let subscribed = false;
 const listeners = new Set<ResolveListener>();
@@ -44,6 +46,13 @@ const ensureSubscription = (): void => {
   if (subscribed) return;
   subscribed = true;
   window.api.library.onArtistAvatarResolved((record) => {
+    if (!record.avatar) {
+      visibleRetryAt.delete(record.key);
+      visibleRetryAt.set(record.key, Date.now() + 10 * 60 * 1000);
+      if (visibleRetryAt.size > 2048) visibleRetryAt.delete(visibleRetryAt.keys().next().value!);
+    } else {
+      visibleRetryAt.delete(record.key);
+    }
     useLibraryStore().applyArtistAvatarRecord(record);
     outstanding.delete(record.key);
     pump();
@@ -63,7 +72,14 @@ const pump = (): void => {
     const key = normalizeName(request.name);
     if (!key) continue;
     // 事件可能已先行写入记录：已满足的项不再排队等待（stale 保持排队走 revalidate）
-    if (!needsVisibleRefresh(store, key)) continue;
+    if (!needsVisibleRefresh(store, key)) {
+      const record = store.getArtistAvatarRecord(key);
+      if (record && record.status !== "pending") {
+        for (const listener of listeners) listener(record);
+        continue;
+      }
+      // lookup 读到的 pending 仍需向主进程登记，合并在途任务的终态
+    }
     // 同名单飞：在途请求的终态事件同时覆盖新请求
     if (outstanding.has(key)) continue;
     outstanding.add(key);
@@ -108,9 +124,11 @@ const getRepresentativeIndex = (): Map<string, RepresentativeMeta> => {
   if (cached) return cached;
   const byArtist = new Map<string, Track[]>();
   for (const track of tracks) {
+    const seenArtists = new Set<string>();
     for (const artist of track.artists) {
       const key = normalizeName(artist.name);
-      if (!key) continue;
+      if (!key || seenArtists.has(key)) continue;
+      seenArtists.add(key);
       const list = byArtist.get(key);
       if (list) list.push(track);
       else byArtist.set(key, [track]);
@@ -201,6 +219,7 @@ export const enqueueMissing = (names: string[]): void => {
   for (const name of names) {
     const key = normalizeName(name);
     if (!key || known.has(key) || outstanding.has(key)) continue;
+    if ((visibleRetryAt.get(key) ?? 0) > Date.now()) continue;
     if (!needsVisibleRefresh(store, name)) continue;
     known.add(key);
     additions.push(buildRequest(name));
@@ -399,6 +418,7 @@ export const resetForTest = (): void => {
   pendingQueue = [];
   outstanding.clear();
   subscribed = false;
+  visibleRetryAt.clear();
   listeners.clear();
   errorListeners.clear();
 };

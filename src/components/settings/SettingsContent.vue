@@ -5,7 +5,8 @@ import { useSettingsStore } from "@/stores/settings";
 import { openExternal } from "@/utils/url";
 import { REPO_URL, REPO_NAME, APP_VERSION, IS_APPX } from "@/utils/config";
 
-const { initialCategory, initialHighlight, rememberCategory } = useSettingsDialog();
+const { initialCategory, initialHighlight, initialParentKeys, rememberCategory } =
+  useSettingsDialog();
 
 // 同步后端配置
 useSettingsStore().syncSystem();
@@ -36,14 +37,21 @@ const onCategorySelect = (id: string) => {
   nextTick(() => scrollRef.value?.scrollTo({ top: 0 }));
 };
 
-const onSearchSelect = (categoryId: string, itemKey: string) => {
+const onSearchSelect = (categoryId: string, itemKey: string, parentKeys: string[] = []) => {
   highlightKey.value = itemKey;
   if (activeId.value !== categoryId) {
     activeId.value = categoryId;
   }
   nextTick(() => {
     setTimeout(() => {
-      const el = document.getElementById(`setting-${itemKey}`);
+      // 子项元素不存在（未展开）时回退定位最近的父项
+      const el =
+        document.getElementById(`setting-${itemKey}`) ??
+        [...parentKeys]
+          .reverse()
+          .map((key) => document.getElementById(`setting-${key}`))
+          .find(Boolean) ??
+        null;
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
       setTimeout(() => {
         highlightKey.value = undefined;
@@ -54,7 +62,7 @@ const onSearchSelect = (categoryId: string, itemKey: string) => {
 
 onMounted(() => {
   if (initialHighlight.value) {
-    onSearchSelect(initialCategory.value, initialHighlight.value);
+    onSearchSelect(initialCategory.value, initialHighlight.value, initialParentKeys.value);
   }
 });
 </script>

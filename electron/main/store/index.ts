@@ -87,7 +87,7 @@ const init = (): SystemConfig => {
     .filter((m) => m.version > currentVersion)
     .sort((a, b) => a.version - b.version);
   for (const m of pending) {
-    m.migrate(data);
+    m.migrate(data, raw);
     currentVersion = m.version;
   }
   if (pending.length > 0) {

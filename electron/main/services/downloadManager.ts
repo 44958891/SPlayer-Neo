@@ -21,6 +21,7 @@ import {
   renderDownloadPath,
   dedupePath,
   resolveExtension,
+  extensionFromDisposition,
   extFromCodec,
   findExistingAudio,
   KNOWN_EXTS,
@@ -231,16 +232,58 @@ const streamToFile = async (
   return received;
 };
 
-/** 写入标签（封面/元信息/歌词）；失败返回 false 但不影响音频文件 */
+/** 正整数且不超过 native writer 的 u32 上限，越界值不写入（binding 会拒绝整个请求） */
+const positiveInt = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffffffff
+    ? value
+    : undefined;
+
+/** 写入标签（封面/元信息/歌词）；只写真实已有信息，失败返回 false 但不影响音频文件 */
 const applyTags = async (req: DownloadRequest, filePath: string): Promise<boolean> => {
   const { tagOptions } = req;
   const writeRequest: JsTagWriteRequest = { path: filePath };
   let hasWrite = false;
   if (tagOptions.embedMeta) {
-    writeRequest.title = req.track.title;
-    writeRequest.artist = artistString(req);
-    if (req.track.album?.name) writeRequest.album = req.track.album.name;
-    hasWrite = true;
+    const title = req.track.title.trim();
+    const artist = artistString(req);
+    const albumName = req.track.album?.name?.trim();
+    const albumArtist = req.track.album?.artist?.trim();
+    const genre = req.track.genre?.trim();
+    const year = positiveInt(req.track.year ?? req.track.album?.year);
+    const trackNumber = positiveInt(req.track.track);
+    const discNumber = positiveInt(req.track.disc);
+    if (title) {
+      writeRequest.title = title;
+      hasWrite = true;
+    }
+    if (artist) {
+      writeRequest.artist = artist;
+      hasWrite = true;
+    }
+    if (albumName) {
+      writeRequest.album = albumName;
+      hasWrite = true;
+    }
+    if (albumArtist) {
+      writeRequest.albumArtist = albumArtist;
+      hasWrite = true;
+    }
+    if (year) {
+      writeRequest.year = year;
+      hasWrite = true;
+    }
+    if (genre) {
+      writeRequest.genre = genre;
+      hasWrite = true;
+    }
+    if (trackNumber) {
+      writeRequest.trackNumber = trackNumber;
+      hasWrite = true;
+    }
+    if (discNumber) {
+      writeRequest.discNumber = discNumber;
+      hasWrite = true;
+    }
   }
   if (tagOptions.embedLyric && req.lyricText) {
     writeRequest.lyrics = req.lyricText;
@@ -408,6 +451,8 @@ const runTask = async (
     const mime = response.headers.get("content-type");
     if (isRejectedMime(mime)) throw new Error(`rejected mime ${mime}`);
     const total = Number(response.headers.get("content-length")) || req.declaredSize || 0;
+    // 插件音源地址常无路径后缀（302 到 CDN），响应文件名扩展名是候选信号，实际以探测编解码器为准
+    const dispositionExt = extensionFromDisposition(response.headers.get("content-disposition"));
 
     const received = await streamToFile(
       response.body as ReadableStream<Uint8Array>,
@@ -419,7 +464,7 @@ const runTask = async (
     if (received === 0) throw new Error("empty body");
     if (!(await looksLikeAudio(partPath))) throw new Error("not audio");
 
-    const ext = resolveExtension(req.declaredFormat, mime, audioUrl);
+    const ext = resolveExtension(req.declaredFormat, mime, audioUrl, dispositionExt);
     // 带正确扩展名换到临时位：引擎探测按内容解析，扩展名兜底更稳
     const partWithExt = path.join(tmpDir(), `${req.taskId}${ext}`);
     await moveFile(partPath, partWithExt);

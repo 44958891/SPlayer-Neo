@@ -10,9 +10,17 @@ export interface QMSong {
   artists?: Array<{ mid?: string; name?: string }>;
   album?: string;
   albumMid?: string;
+  /** 碟号，从 1 开始 */
+  disc?: number;
+  /** 专辑内音轨号，从 1 开始 */
+  track?: number;
+  /** 发行年份 */
+  year?: number;
   cover?: string;
   coverOriginal?: string;
   duration: number;
+  /** 是否为 Explicit（脏标）版本 */
+  explicit?: boolean;
   pay?: {
     payalbum?: number;
     payplay?: number;
@@ -124,11 +132,15 @@ export const qqSongToTrack = (song: QMSong): Track => {
       : song.artist
         ? [{ name: song.artist }]
         : [],
-    album: song.album ? { id: song.albumMid, name: song.album, cover } : undefined,
+    album: song.album ? { id: song.albumMid, name: song.album, cover, year: song.year } : undefined,
+    disc: song.disc && song.disc > 0 ? song.disc : undefined,
+    track: song.track && song.track > 0 ? song.track : undefined,
+    year: song.year && song.year > 0 ? song.year : undefined,
     duration: song.duration ?? 0,
     quality: audio?.quality,
     fileSize: audio?.fileSize,
     fee: qqTrackFee(song),
+    explicit: song.explicit || undefined,
     cover,
     coverOriginal:
       song.coverOriginal || (song.albumMid ? qqAlbumCover(song.albumMid, 800) : undefined),

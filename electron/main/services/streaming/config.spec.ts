@@ -69,7 +69,7 @@ describe("流媒体凭据存储", () => {
     expect(service.getStreamingServer(server.id).password).toBe("secret");
   });
 
-  it("兼容旧加密文件，历史明文回退要求重新输入而非错误解密", async () => {
+  it("兼容旧加密文件，1.1.0 的 base64 明文迁移为系统密文", async () => {
     state.initial = JSON.stringify({
       servers: [
         { ...input, id: "server", encryptedPassword: Buffer.from("cipher:old").toString("base64") },
@@ -86,8 +86,27 @@ describe("流媒体凭据存储", () => {
       activeServerId: "server",
     });
     const legacy = await import("./config");
-    expect(() => legacy.getStreamingServer("server")).toThrow("重新输入密码");
+    expect(legacy.getStreamingServer("server").password).toBe("old");
+    expect(JSON.parse(state.persisted).servers[0].encryptedPassword).toBe(
+      `safe:v1:${Buffer.from("cipher:old").toString("base64")}`,
+    );
     legacy.updateStreamingServer("server", { ...input, password: "new" });
     expect(legacy.getStreamingServer("server").password).toBe("new");
+  });
+
+  it("同步安全存储不可用时按明文使用 1.1.0 数据，系统密文仍要求重新输入", async () => {
+    state.available = false;
+    state.initial = JSON.stringify({
+      servers: [
+        { ...input, id: "server", encryptedPassword: Buffer.from("old").toString("base64") },
+        { ...input, id: "cipher", encryptedPassword: Buffer.from("v11garbage").toString("base64") },
+      ],
+      activeServerId: "server",
+    });
+    const service = await import("./config");
+    expect(service.getStreamingServer("server").password).toBe("old");
+    // 密钥环不可用无法重加密，文件保持原值不写脏数据
+    expect(state.persisted).toBe("");
+    expect(() => service.getStreamingServer("cipher")).toThrow("重新输入密码");
   });
 });

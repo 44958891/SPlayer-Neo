@@ -44,6 +44,8 @@ where
     T: SizedSample + Sample + FromSample<f32>,
 {
     let mut xruns = 0_u64;
+    let channels = usize::from(config.channels);
+    let mut current_gain: Option<f32> = None;
     let stream = {
         #[cfg(target_os = "linux")]
         let _props_guard =
@@ -53,14 +55,25 @@ where
             config,
             move |data: &mut [T], _| {
                 source.begin_callback();
-                let gain = f32::from_bits(volume.load(Ordering::Relaxed));
                 if stopped.load(Ordering::Acquire) {
                     data.fill(T::EQUILIBRIUM);
+                    current_gain = None;
                     return;
                 }
-                for output in data {
-                    *output = T::from_sample(source.next().unwrap_or(0.0) * gain);
+                // 首个缓冲直接采用目标增益：新流创建时原子量还是占位值，从它渐变会把满音量灌进缓冲；
+                // 运行中的音量变化才在同一缓冲内线性过渡，避免拖动音量或静音时爆音
+                let target = f32::from_bits(volume.load(Ordering::Relaxed));
+                let from = current_gain.unwrap_or(target);
+                let frames = (data.len() / channels).max(1);
+                let step = (target - from) / frames as f32;
+                let mut gain = from;
+                for frame in data.chunks_exact_mut(channels) {
+                    gain += step;
+                    for output in frame {
+                        *output = T::from_sample(source.next().unwrap_or(0.0) * gain);
+                    }
                 }
+                current_gain = Some(target);
             },
             move |error| {
                 if !output_error_requires_rebuild(error.kind()) {

@@ -74,8 +74,8 @@ describe("库查询按文件印章关联下载 provenance", () => {
     state.db.exec(`
       CREATE TABLE tracks (
         id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, cue_path TEXT, cue_audio_path TEXT,
-        cue_start_ms INTEGER, cue_end_ms INTEGER, title TEXT NOT NULL, track INTEGER,
-        artists TEXT NOT NULL DEFAULT '[]', album TEXT, duration INTEGER NOT NULL, cover TEXT,
+        cue_start_ms INTEGER, cue_end_ms INTEGER, title TEXT NOT NULL, track INTEGER, disc INTEGER,
+        artists TEXT NOT NULL DEFAULT '[]', album TEXT, genre TEXT, duration INTEGER NOT NULL, cover TEXT,
         codec TEXT, sample_rate INTEGER, bit_rate INTEGER, channels INTEGER,
         bits_per_sample INTEGER, file_size INTEGER NOT NULL, file_mtime INTEGER,
         file_ctime INTEGER, scanned_at INTEGER NOT NULL

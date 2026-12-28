@@ -1,7 +1,7 @@
 import { app, clipboard, dialog, ipcMain, net, shell } from "electron";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join, basename, normalize } from "node:path";
+import { join, basename, normalize, extname } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Track } from "@shared/types/player";
 import { getFonts } from "font-list";
@@ -169,29 +169,48 @@ export const registerSystemIpc = (): void => {
     },
   );
 
-  // 保存文件到下载目录
-  ipcMain.handle("system:saveFile", async (_event, data: ArrayBuffer, fileName: string) => {
-    try {
-      // 只取末段并清洗非法字符
-      const safeName = basename(fileName)
-        .replace(/[\\/:*?"<>|]/g, " ")
-        .trim();
-      if (!safeName || safeName === "." || safeName === "..") {
-        return { success: false, error: "invalid file name" };
+  // 保存文件：传入 title 时弹出保存对话框让用户选择位置，否则直接写入下载目录
+  ipcMain.handle(
+    "system:saveFile",
+    async (
+      _event,
+      data: ArrayBuffer,
+      fileName: string,
+      options?: { title?: string },
+    ): Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }> => {
+      try {
+        // 只取末段并清洗非法字符
+        const safeName = basename(fileName)
+          .replace(/[\\/:*?"<>|]/g, " ")
+          .trim();
+        if (!safeName || safeName === "." || safeName === "..") {
+          return { success: false, error: "invalid file name" };
+        }
+        if (options?.title) {
+          const ext = extname(safeName).slice(1);
+          const result = await dialog.showSaveDialog({
+            title: options.title,
+            defaultPath: join(app.getPath("downloads"), safeName),
+            filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : undefined,
+          });
+          if (result.canceled || !result.filePath) return { success: false, canceled: true };
+          await writeFile(result.filePath, Buffer.from(data));
+          return { success: true, path: result.filePath };
+        }
+        const dir = app.getPath("downloads");
+        const dot = safeName.lastIndexOf(".");
+        const base = dot > 0 ? safeName.slice(0, dot) : safeName;
+        const ext = dot > 0 ? safeName.slice(dot) : "";
+        let target = join(dir, safeName);
+        for (let seq = 2; existsSync(target); seq++) {
+          target = join(dir, `${base} (${seq})${ext}`);
+        }
+        await writeFile(target, Buffer.from(data));
+        return { success: true, path: target };
+      } catch (error) {
+        systemLog.error("[system] saveFile failed", error);
+        return { success: false, error: String(error) };
       }
-      const dir = app.getPath("downloads");
-      const dot = safeName.lastIndexOf(".");
-      const base = dot > 0 ? safeName.slice(0, dot) : safeName;
-      const ext = dot > 0 ? safeName.slice(dot) : "";
-      let target = join(dir, safeName);
-      for (let seq = 2; existsSync(target); seq++) {
-        target = join(dir, `${base} (${seq})${ext}`);
-      }
-      await writeFile(target, Buffer.from(data));
-      return { success: true, path: target };
-    } catch (error) {
-      systemLog.error("[system] saveFile failed", error);
-      return { success: false, error: String(error) };
-    }
-  });
+    },
+  );
 };

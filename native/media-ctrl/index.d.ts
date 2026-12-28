@@ -36,6 +36,8 @@ export interface MediaEvent {
   positionMs?: number
   rate?: number
   volume?: number
+  shuffle?: boolean
+  repeat?: RepeatMode
 }
 
 export type MediaEventType =  'Play'|
@@ -43,8 +45,8 @@ export type MediaEventType =  'Play'|
 'Stop'|
 'NextTrack'|
 'PrevTrack'|
-'ToggleShuffle'|
-'ToggleRepeat'|
+'SetShuffle'|
+'SetRepeat'|
 'SetRate'|
 'SetVolume'|
 /** 绝对位置（毫秒） */

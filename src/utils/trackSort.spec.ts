@@ -48,8 +48,23 @@ describe("sortTracks", () => {
     expect(sortTracks(input, "duration", "asc").map((t) => t.id)).toEqual(["a", "b"]);
   });
 
-  it("按曲目编号排序（缺省按 0）", () => {
+  it("按曲目编号排序，缺失音轨号恒排末尾", () => {
     const input = [track("c", { track: 3 }), track("a", { track: 1 }), track("n")];
-    expect(sortTracks(input, "track", "asc").map((t) => t.id)).toEqual(["n", "a", "c"]);
+    expect(sortTracks(input, "track", "asc").map((t) => t.id)).toEqual(["a", "c", "n"]);
+    expect(sortTracks(input, "track", "desc").map((t) => t.id)).toEqual(["c", "a", "n"]);
+  });
+
+  it("音轨号相同按路径兜底（多碟专辑 1/1、2/2 不退化为标题序）", () => {
+    const input = [
+      track("b", { track: 2, path: "D:/cd2/02.flac" }),
+      track("a", { track: 1, path: "D:/cd1/01.flac" }),
+      track("c", { track: 1, path: "D:/cd1/02.flac" }),
+    ];
+    expect(sortTracks(input, "track", "asc").map((t) => t.id)).toEqual(["a", "c", "b"]);
+  });
+
+  it("全部缺失音轨号时按路径兜底", () => {
+    const input = [track("b", { path: "D:/02.flac" }), track("a", { path: "D:/01.flac" })];
+    expect(sortTracks(input, "track", "asc").map((t) => t.id)).toEqual(["a", "b"]);
   });
 });

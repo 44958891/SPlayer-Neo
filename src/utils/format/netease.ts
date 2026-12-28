@@ -2,6 +2,9 @@ import type { Album, Artist, AudioQuality, Playlist, Track } from "@shared/types
 import type { UserSubcount } from "@/types/user";
 import type { NeteaseSong } from "@/types/netease";
 
+/** NCM mark 位标识中的脏标（1 << 20） */
+const NETEASE_EXPLICIT_MARK = 1 << 20;
+
 interface NeteaseError {
   code?: number;
   message?: string;
@@ -69,6 +72,28 @@ const pickQuality = (song: NeteaseSong): AudioQuality | undefined => {
 };
 
 /**
+ * 解析碟片字段，接口可能返回 "01"、"CD2" 或 "1 碟片名称"
+ * @param cd - 原始 cd 字段
+ * @returns 碟号，无法识别时返回 undefined
+ */
+const parseDisc = (cd: string | undefined): number | undefined => {
+  const match = cd?.trim().match(/^(?:cd|disc)?\s*(\d+)/i);
+  const disc = match ? Number(match[1]) : NaN;
+  return Number.isFinite(disc) && disc > 0 ? disc : undefined;
+};
+
+/**
+ * 解析毫秒时间戳对应的发行年份
+ * @param publishTime - 发行时间（Unix ms）
+ * @returns 有效年份，缺失或无效时返回 undefined
+ */
+const parsePublishYear = (publishTime: number | undefined): number | undefined => {
+  if (!publishTime || !Number.isFinite(publishTime)) return undefined;
+  const year = new Date(publishTime).getFullYear();
+  return year >= 1800 && year <= 9999 ? year : undefined;
+};
+
+/**
  *  song → 应用层 Track
  * @param song - 原始 song 对象
  */
@@ -80,6 +105,8 @@ export const songToTrack = (song: NeteaseSong): Track => {
   const cover = withPicSize(album?.picUrl);
   const coverOriginal = withPicSize(album?.picUrl, 1024);
   const comment = aliasList?.find((s) => s?.trim()) ?? undefined;
+  const year = parsePublishYear(song.publishTime ?? album?.publishTime);
+  const track = song.no && song.no > 0 ? song.no : undefined;
   // 歌曲 raw 自带 MV id（数字 >0 才有效），透传为 MV 引用，播放页可直接取详情而无需再搜索匹配
   const mvRef =
     typeof song.mv === "number" && Number.isFinite(song.mv) && song.mv > 0
@@ -93,12 +120,16 @@ export const songToTrack = (song: NeteaseSong): Track => {
     artists: ar
       .filter((artist) => artist.name?.trim())
       .map((artist) => ({ id: String(artist.id), name: artist.name.trim() })),
-    album: album ? { id: String(album.id), name: album.name, cover } : undefined,
+    album: album ? { id: String(album.id), name: album.name, cover, year } : undefined,
+    disc: parseDisc(song.cd),
+    track,
+    year,
     duration: song.dt ?? song.duration ?? 0,
     cover,
     coverOriginal,
     quality: pickQuality(song),
     fee: song.fee,
+    explicit: song.mark != null && (song.mark & NETEASE_EXPLICIT_MARK) !== 0 ? true : undefined,
     cloud: song.pc != null ? true : undefined,
     mvRef,
   };

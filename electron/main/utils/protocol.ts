@@ -3,6 +3,7 @@ import { net, protocol, session } from "electron";
 import { pathToFileURL } from "node:url";
 import { getAppCacheDir, getArtistAvatarDir } from "./config";
 import { isSafeAvatarFileName } from "@main/services/artistAvatar/imageMeta";
+import { isVerifiedMotionCoverFile } from "@main/services/motionCover/verified";
 
 /** cache:// 协议方案名 */
 const SCHEME = "cache";
@@ -80,13 +81,23 @@ export const artistAvatarHandler = (request: Request): Response | Promise<Respon
 const cacheHandler = (request: Request): Response | Promise<Response> => {
   // 剥离查询串：?v=xxx 仅用于封面替换后的缓存失效，不参与路径解析
   const withoutQuery = request.url.split("?")[0];
-  const relativePath = decodeURIComponent(withoutQuery.slice(`${SCHEME}://`.length));
+  let relativePath: string;
+  try {
+    relativePath = decodeURIComponent(withoutQuery.slice(`${SCHEME}://`.length));
+  } catch {
+    return new Response(null, { status: 400 });
+  }
   const root = getAppCacheDir();
   const resolved = path.resolve(root, relativePath);
   // 防 cache://../ 逃逸：解析后的绝对路径必须仍在缓存根目录内
   const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
   if (resolved !== root && !resolved.startsWith(rootWithSep)) {
     return new Response(null, { status: 403 });
+  }
+  // 动态封面子目录严格白名单：只放行经过无声校验的文件；前缀判断大小写不敏感，防 Windows 变体绕过
+  const normalizedRelative = relativePath.toLowerCase().replace(/\\/g, "/");
+  if (normalizedRelative === "motion-covers" || normalizedRelative.startsWith("motion-covers/")) {
+    if (!isVerifiedMotionCoverFile(resolved)) return new Response(null, { status: 403 });
   }
   return net.fetch(`file://${resolved.replace(/\\/g, "/")}`);
 };

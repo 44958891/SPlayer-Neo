@@ -5,6 +5,7 @@ import { store } from "@main/store";
 import {
   getAllTracks,
   searchTracks,
+  quickSearchLibrary,
   getTrackCount,
   deleteTracksByDir,
   deleteTracksByPaths,
@@ -43,6 +44,7 @@ import type {
 } from "@shared/types/artistAvatar";
 import { fetchBytes } from "@main/utils/fetchBytes";
 import { getCoverCacheDir } from "@main/utils/config";
+import { isNestedDir, comparableDir } from "@main/utils/scanDirs";
 import { libraryLog } from "@main/utils/logger";
 import { ErrorCode } from "@shared/types/errors";
 import type { JsTagWriteRequest } from "@splayer/audio-engine";
@@ -147,6 +149,17 @@ export const registerLibraryIpc = (): void => {
     }
   });
 
+  // 搜索窗分组搜索
+  ipcMain.handle("library:quickSearch", (_event, keyword: string) => {
+    const word = typeof keyword === "string" ? keyword.trim().slice(0, 100) : "";
+    if (!word) return { success: true, data: { tracks: [], albums: [], artists: [] } };
+    try {
+      return { success: true, data: quickSearchLibrary(word) };
+    } catch (_error) {
+      return { success: false, error: ErrorCode.UNKNOWN };
+    }
+  });
+
   // 获取曲目总数
   ipcMain.handle("library:getTrackCount", () => {
     try {
@@ -190,8 +203,14 @@ export const registerLibraryIpc = (): void => {
     }
     const dir = result.filePaths[0];
     const dirs = store.get("library.scanDirs") as string[];
-    if (dirs.includes(dir)) {
+    // Windows 同目录不同写法（大小写/分隔符差异）视为已存在
+    if (dirs.some((d) => comparableDir(d) === comparableDir(dir))) {
       return { success: false, error: ErrorCode.SCAN_DIR_EXISTS };
+    }
+    // 嵌套目录在写入前拒绝：撤销流程若已落库，会连带删掉另一目录覆盖下的已入库曲目
+    if (dirs.some((d) => isNestedDir(d, dir))) {
+      libraryLog.warn(`拒绝嵌套扫描目录: ${dir}`);
+      return { success: false, error: ErrorCode.SCAN_DIR_NESTED };
     }
     dirs.push(dir);
     store.set("library.scanDirs", dirs);

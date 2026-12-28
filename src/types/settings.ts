@@ -2,16 +2,19 @@ import type { LyricFormat } from "@shared/types/lyrics";
 import { DEFAULT_LYRIC_FORMAT_ORDER as DEFAULT_LYRIC_FORMAT_ORDER_SHARED } from "@shared/types/lyrics";
 import type { Platform } from "@shared/types/platform";
 import type { TransitionPreference } from "@shared/types/player";
+import type { TransitionMode } from "@shared/types/automix";
 import { ALL_PLATFORMS } from "@shared/types/platform";
 import type { CjkTransformMode } from "@shared/types/opencc";
 import type { PlaybackQualityPreferences } from "@shared/utils/playbackQualityPreferences";
+import type { PaletteAlgorithm } from "@applemusic-like-lyrics/core";
 import type { DiscoveryGenre } from "@/utils/discoveryGenre";
 
 /** 播放器背景类型 */
 export type PlayerBgType = "blur" | "solid" | "animation";
 /** 流体背景渲染引擎 */
-export type PlayerBgRenderer = "mesh" | "isolation" | "pixi";
-export type CoverLayout = "default" | "fullscreen";
+export type PlayerBgRenderer = "mesh" | "isolation" | "titanium";
+/** 全屏播放器布局 */
+export type PlayerLayout = "classic" | "fullCover" | "fullLyric" | "apple";
 
 /**
  * 歌曲播放时间显示格式
@@ -131,12 +134,18 @@ export interface LyricSettings {
   preferPluginLyric: boolean;
   /** 自动识别背景歌词 */
   detectBackgroundLyrics: boolean;
+  /** 为没有逐字时间的歌词统一生成字级时间戳 */
+  autoGenerateWordByWord: boolean;
   /** 中文繁简转换模式（基于 OpenCC） */
   cjkTransform: CjkTransformMode;
   /** 字号自适应窗口大小 */
   adaptiveFontSize: boolean;
   /** 歌词字号（px，自适应关闭时生效） */
   fontSize: number;
+  /** 副行字号跟随主行 */
+  translationFontSizeFollowMain: boolean;
+  /** 翻译/音译独立字号（px） */
+  translationFontSize: number;
   /** 歌词字重（100~900） */
   fontWeight: number;
   /** 歌词混合模式 */
@@ -165,6 +174,8 @@ export interface LyricSettings {
   bgAlwaysBelow: boolean;
   /** 逐字高亮效果 */
   enableWordHighlight: boolean;
+  /** 物理引擎均衡换行 */
+  enableBalancedWrap: boolean;
   /** 逐字上浮动画 */
   enableFloatAnimation: boolean;
   /** 强调效果（缩放 + 辉光 + 正弦浮动） */
@@ -231,8 +242,22 @@ export interface PlayerSettings {
   playerBgFreezeOnPause: boolean;
   /** 流体背景随低频节拍脉动 */
   playerBgBeat: boolean;
-  /** 全屏播放器封面布局 */
-  coverLayout: CoverLayout;
+  /** Titanium 渲染器取色算法 */
+  playerBgTitaniumPaletteAlgorithm: PaletteAlgorithm;
+  /** Titanium 渲染器颗粒强度 */
+  playerBgTitaniumGrain: number;
+  /** Titanium 渲染器闪粉强度 */
+  playerBgTitaniumSparkle: number;
+  /** Titanium 渲染器金属高光强度 */
+  playerBgTitaniumSheen: number;
+  /** Titanium 渲染器金属化程度 */
+  playerBgTitaniumMetalness: number;
+  /** Titanium 渲染器锋线迁移时长（毫秒） */
+  playerBgTitaniumCrestShiftMs: number;
+  /** Titanium 渲染器抖动开关 */
+  playerBgTitaniumDithering: boolean;
+  /** 全屏播放器布局 */
+  layout: PlayerLayout;
   /** 播放页封面/歌词分栏占比（0-1，封面侧宽度） */
   coverLyricRatio: number;
   /** 无歌词时自动居中封面并隐藏歌词区域 */
@@ -269,12 +294,16 @@ export interface PlayerSettings {
   snapToLyric: boolean;
   /** 播放时底部显示歌词而非歌手名 */
   showLyricInBar: boolean;
+  /** 播放栏歌词内容 */
+  barLyricMode: "lyric" | "translation" | "word";
   /** 播放时提前获取下一首的播放数据 */
   preloadNextTrack: boolean;
   /** 相邻曲目的播放过渡方式 */
-  transitionMode: "none" | "crossfade";
+  transitionMode: TransitionMode;
   /** 曲尾交接时机与淡化时长偏好 */
   transitionPreference: TransitionPreference;
+  /** AutoMix 对拍与原速桥接都不适用时是否改用交叉过渡，关闭时直接切歌 */
+  automixCrossfadeFallback: boolean;
   /** 搜索页播放行为 */
   searchPlayBehavior: SearchPlayBehavior;
 }
@@ -311,6 +340,10 @@ export interface AppearanceSettings {
   fontFamily: string;
   /** 性能监视器悬浮卡片 */
   showPerformanceMonitor: boolean;
+  /** 减弱动画：进出场与过渡只保留淡入淡出 */
+  reduceMotion: boolean;
+  /** 播放器展开与布局切换使用快照无缝过渡 */
+  seamlessTransition: boolean;
   /** 主题切换液体揭示动画 */
   liquidThemeReveal: boolean;
   /** 液体主题切换音效 */
@@ -329,6 +362,8 @@ export interface PresetSettings {
   hideVipTag: boolean;
   /** 隐藏歌曲列表的音质标签 */
   hideQualityTag: boolean;
+  /** 隐藏脏标（Explicit 标记） */
+  hideExplicitTag: boolean;
   /** 显示歌曲副标题（别名） */
   showSubtitle: boolean;
 }

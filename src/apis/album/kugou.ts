@@ -43,6 +43,15 @@ export const fetchKugouAlbum = async (
       year: Number.isFinite(yearNum) ? yearNum : undefined,
     },
     description: body.description,
-    tracks,
+    tracks: tracks.map((track) => ({
+      ...track,
+      year: track.year ?? (Number.isFinite(yearNum) ? yearNum : undefined),
+      album: track.album
+        ? {
+            ...track.album,
+            year: track.album.year ?? (Number.isFinite(yearNum) ? yearNum : undefined),
+          }
+        : track.album,
+    })),
   };
 };

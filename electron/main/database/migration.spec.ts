@@ -95,13 +95,13 @@ describe("数据库迁移 v6 → v9", () => {
       (c) => c.name,
     );
     expect(cols).toContain("quality_selection");
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
   });
 
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
   });
 
   it("v8 迁移补齐升级参数三列且旧数据保留", () => {
@@ -165,7 +165,7 @@ describe("数据库迁移 v7 → v9", () => {
     expect(cols).toEqual(
       expect.arrayContaining(["target_dir", "replace_source_path", "min_level"]),
     );
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     const row = db
       .prepare("SELECT quality_selection, target_dir FROM download_tasks WHERE task_id = 't7'")
       .get() as { quality_selection: string; target_dir: string | null };
@@ -212,7 +212,7 @@ describe("数据库迁移 v8 → v9", () => {
 
   it("新建 playlist_favorites 表和索引并直升 v9，旧表旧数据原样保留", () => {
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     const tableRow = db
       .prepare(
         "SELECT type FROM sqlite_master WHERE type = 'table' AND name = 'playlist_favorites'",
@@ -245,7 +245,7 @@ describe("数据库迁移 v8 → v9", () => {
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
   });
 });
 
@@ -270,7 +270,7 @@ describe("数据库迁移 v10 → v12", () => {
 
   it("新建 mv_favorites 表并直升 v12，最终落 (source, vid) 复合主键形态", () => {
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     const tableRow = db
       .prepare("SELECT type FROM sqlite_master WHERE type = 'table' AND name = 'mv_favorites'")
       .get() as { type: string } | undefined;
@@ -301,7 +301,7 @@ describe("数据库迁移 v10 → v12", () => {
   it("迁移可重复执行（幂等）", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
   });
 });
 
@@ -343,7 +343,7 @@ describe("数据库迁移 v11 → v12", () => {
         ('v2', '第二个 MV', '[]', NULL, NULL, NULL, NULL, NULL, 2222)`,
     );
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     const rows = db
       .prepare(
         "SELECT source, vid, title, artists, cover, description, duration_ms, publish_time, play_count, created_at FROM mv_favorites ORDER BY vid",
@@ -425,7 +425,7 @@ describe("数据库迁移 v11 → v12", () => {
     );
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     expect((db.prepare("SELECT COUNT(*) AS n FROM mv_favorites").get() as { n: number }).n).toBe(1);
   });
 });
@@ -477,7 +477,7 @@ describe("初始化 sequence（index.ts 建表块 + migrate + 兜底索引）", 
       );
       // 回归点：修复前 SCHEMA_SQL 里的复合索引在 migrate 前执行会因无 source 列抛错
       expect(() => runInitSequence(d)).not.toThrow();
-      expect(d.pragma("user_version", { simple: true })).toBe(13);
+      expect(d.pragma("user_version", { simple: true })).toBe(16);
       const row = d
         .prepare("SELECT source, vid, title, created_at FROM mv_favorites WHERE vid = 'v1'")
         .get() as { source: string; vid: string; title: string; created_at: number };
@@ -494,7 +494,7 @@ describe("初始化 sequence（index.ts 建表块 + migrate + 兜底索引）", 
     const d = new Database(":memory:");
     try {
       runInitSequence(d);
-      expect(d.pragma("user_version", { simple: true })).toBe(13);
+      expect(d.pragma("user_version", { simple: true })).toBe(16);
       const cols = (d.prepare("PRAGMA table_info(mv_favorites)").all() as { name: string }[]).map(
         (c) => c.name,
       );
@@ -556,7 +556,7 @@ describe("数据库迁移 v12 → v13", () => {
 
   it("建 artist_avatars 表与索引并推进到 v13，旧表数据原样保留", () => {
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
     const cols = (db.prepare("PRAGMA table_info(artist_avatars)").all() as { name: string }[]).map(
       (c) => c.name,
     );
@@ -585,6 +585,145 @@ describe("数据库迁移 v12 → v13", () => {
   it("迁移幂等可重复执行", () => {
     migrate(db);
     expect(() => migrate(db)).not.toThrow();
-    expect(db.pragma("user_version", { simple: true })).toBe(13);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
+  });
+});
+
+describe("数据库迁移 v13 → v14", () => {
+  /** v13 形态的最小表集：tracks 无 disc/genre 列，artist_avatars 与 play_history 已存在 */
+  const V13_TABLE = `
+    CREATE TABLE tracks (
+      id TEXT PRIMARY KEY,
+      path TEXT NOT NULL UNIQUE,
+      cue_path TEXT,
+      cue_audio_path TEXT,
+      cue_start_ms INTEGER,
+      cue_end_ms INTEGER,
+      title TEXT NOT NULL,
+      track INTEGER,
+      artists TEXT NOT NULL DEFAULT '[]',
+      album TEXT,
+      duration INTEGER NOT NULL,
+      cover TEXT,
+      codec TEXT,
+      sample_rate INTEGER,
+      bit_rate INTEGER,
+      channels INTEGER,
+      bits_per_sample INTEGER,
+      file_size INTEGER NOT NULL,
+      file_mtime INTEGER,
+      file_ctime INTEGER,
+      scanned_at INTEGER NOT NULL
+    );
+    CREATE TABLE artist_avatars (
+      key TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      platform TEXT,
+      platform_id TEXT,
+      filename TEXT,
+      source TEXT NOT NULL DEFAULT 'auto',
+      manual_lock INTEGER NOT NULL DEFAULT 0,
+      revision INTEGER NOT NULL DEFAULT 1,
+      fetched_at INTEGER,
+      attempted_at INTEGER,
+      next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      miss_reason TEXT
+    );
+    CREATE TABLE play_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      track_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      listened_ms INTEGER NOT NULL,
+      track_json TEXT
+    );
+    CREATE TABLE lyric_match_cache (
+      fingerprint TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      platform_id TEXT NOT NULL,
+      matched_at INTEGER NOT NULL,
+      extra TEXT,
+      PRIMARY KEY (fingerprint, platform)
+    );
+  `;
+
+  let db: Database.Database;
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.exec(V13_TABLE);
+    db.pragma("user_version = 13");
+    db.exec(`
+      INSERT INTO tracks (id, path, title, artists, album, duration, file_size, scanned_at)
+      VALUES ('t1', 'D:/music/a.flac', '旧曲目', '[{"name":"歌手"}]', '{"name":"专辑"}', 200000, 1024, 1)
+    `);
+    db.exec(`
+      INSERT INTO artist_avatars (key, name, source, manual_lock, revision, next_attempt_at)
+      VALUES ('歌手', '歌手', 'auto', 0, 1, 0)
+    `);
+    db.exec(`
+      INSERT INTO play_history (track_id, source, started_at, listened_ms, track_json)
+      VALUES ('t1', 'local', 1700000000000, 180000, '{"id":"t1"}')
+    `);
+  });
+
+  afterEach(() => db.close());
+
+  it("tracks 补 disc/genre 列并推进到 v14，既有曲目数据原样保留", () => {
+    migrate(db);
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
+    const cols = (db.prepare("PRAGMA table_info(tracks)").all() as { name: string }[]).map(
+      (c) => c.name,
+    );
+    expect(cols).toEqual(expect.arrayContaining(["disc", "genre"]));
+    const row = db
+      .prepare("SELECT id, title, album, duration FROM tracks WHERE id = 't1'")
+      .get() as {
+      id: string;
+      title: string;
+      album: string;
+      duration: number;
+    };
+    expect(row).toEqual({
+      id: "t1",
+      title: "旧曲目",
+      album: '{"name":"专辑"}',
+      duration: 200000,
+    });
+  });
+
+  it("schema13 头像与播放历史全量保留", () => {
+    migrate(db);
+    const avatar = db
+      .prepare("SELECT key, name, source, manual_lock, revision FROM artist_avatars")
+      .get() as {
+      key: string;
+      name: string;
+      source: string;
+      manual_lock: number;
+      revision: number;
+    };
+    expect(avatar).toEqual({
+      key: "歌手",
+      name: "歌手",
+      source: "auto",
+      manual_lock: 0,
+      revision: 1,
+    });
+    const history = db
+      .prepare("SELECT track_id, source, started_at, listened_ms FROM play_history")
+      .get() as { track_id: string; source: string; started_at: number; listened_ms: number };
+    expect(history).toEqual({
+      track_id: "t1",
+      source: "local",
+      started_at: 1700000000000,
+      listened_ms: 180000,
+    });
+  });
+
+  it("迁移幂等可重复执行", () => {
+    migrate(db);
+    expect(() => migrate(db)).not.toThrow();
+    expect(db.pragma("user_version", { simple: true })).toBe(16);
   });
 });

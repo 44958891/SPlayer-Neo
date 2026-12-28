@@ -12,10 +12,18 @@ export interface KGSong {
   artists?: Array<{ id?: string | number; name: string }>;
   album?: string;
   albumId?: string | number;
+  /** 碟号，从 1 开始 */
+  disc?: number;
+  /** 专辑内音轨号，从 1 开始 */
+  track?: number;
+  /** 发行年份 */
+  year?: number;
   cover?: string;
   coverOriginal?: string;
   interval?: number;
   duration: number;
+  /** 是否为 Explicit（脏标）版本 */
+  explicit?: boolean;
   qualities?: string[];
   hashes?: Partial<Record<string, string>>;
   sizes?: Partial<Record<string, number>>;
@@ -177,12 +185,17 @@ export const kgSongToTrack = (song: KGSong): Track => {
           id: song.albumId ? String(song.albumId) : undefined,
           name: song.album,
           cover: song.cover,
+          year: song.year,
         }
       : undefined,
+    disc: song.disc && song.disc > 0 ? song.disc : undefined,
+    track: song.track && song.track > 0 ? song.track : undefined,
+    year: song.year && song.year > 0 ? song.year : undefined,
     duration: durationMs,
     quality: audio?.quality,
     fileSize: audio?.fileSize,
     fee: kgTrackFee(song),
+    explicit: song.explicit || undefined,
     cover: song.cover,
     coverOriginal: song.coverOriginal,
   };

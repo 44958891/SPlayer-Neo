@@ -48,6 +48,19 @@ const localCacheCategory: SettingCategory = {
       id: "cache",
       items: [
         {
+          key: "motionCoverCacheLimit",
+          type: "select",
+          binding: { store: "settings", path: "system.motionCover.cacheLimitMb" },
+          options: [
+            { value: 128, label: "128 MB" },
+            { value: 256, label: "256 MB" },
+            { value: 512, label: "512 MB" },
+            { value: 1024, label: "1 GB" },
+          ],
+          defaultValue: 512,
+          disabled: () => useSettingsStore().system.motionCover?.enabled !== true,
+        },
+        {
           key: "fileCacheManager",
           type: "custom",
           component: FileCacheManager,

@@ -29,7 +29,7 @@ import {
 } from "@/apis/playlist/netease";
 import { subscribeAlbum } from "@/apis/album/netease";
 import { subscribeArtist } from "@/apis/artist/netease";
-import { fetchUserCloud, deleteCloudSongs } from "@/apis/cloud/netease";
+import { fetchUserCloud, deleteCloudSongs, matchCloudSong } from "@/apis/cloud/netease";
 
 /** 登录 cookie 保活间隔 */
 const REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -381,6 +381,19 @@ export const useUserStore = defineStore(
       persistCloudCache();
     };
 
+    /**
+     * 云盘歌曲信息纠错：仅纠正云端匹配的歌曲 id，云盘条目身份（文件名/大小/上传信息）不动
+     * 成功后按官方云盘列表刷新本地，不在本地用在线曲目伪造替换
+     * @param sid - 原云盘歌曲 id
+     * @param asid - 目标匹配的歌曲 id（0 表示取消匹配）
+     */
+    const matchCloudTrack = async (sid: string, asid: string): Promise<void> => {
+      const userId = profile.value?.userId;
+      if (!userId) throw new Error("未登录网易云账号");
+      await matchCloudSong(userId, sid, asid);
+      void refreshCloud();
+    };
+
     /** 从缓存恢复轻量内容 */
     const hydrateContentFromCache = async (userId: number): Promise<void> => {
       try {
@@ -704,6 +717,7 @@ export const useUserStore = defineStore(
       ensureCloud,
       refreshCloud,
       removeCloudTracks,
+      matchCloudTrack,
 
       createPlaylist,
       deletePlaylist,

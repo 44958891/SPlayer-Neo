@@ -1,12 +1,12 @@
 /**
  * 歌手头像跨进程合同
  *
- * 官方源（网易 → QQ）解析与手动锁定共用一套持久状态；
+ * 官方源（网易 → QQ → 酷狗 → 酷我）解析与手动锁定共用一套持久状态；
  * 渲染端只通过 LibraryApi 的 artistAvatar* 通道访问，不直接持有平台身份之外的数据
  */
 
 /** 头像解析平台（官方源，不含 MB/AudioDB） */
-export type ArtistAvatarPlatform = "netease" | "qqmusic";
+export type ArtistAvatarPlatform = "netease" | "qqmusic" | "kugou" | "kuwo";
 
 /** 代表曲目引用，候选消歧与自动匹配评分用 */
 export interface ArtistAvatarTrackRef {
@@ -48,7 +48,7 @@ export interface ArtistAvatarSearchRequest {
   excludeIds?: string[];
   /** 候选数量上限 */
   limit?: number;
-  /** 搜索源模式：auto 网易优先 QQ 兜底（自动解析默认）；both 双源并列（候选挑选界面用） */
+  /** 搜索源模式：auto 按源优先级依次兜底（自动解析默认）；both 所有源并列（候选挑选界面用） */
   sourceMode?: "auto" | "both";
 }
 

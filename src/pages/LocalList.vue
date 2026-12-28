@@ -232,23 +232,44 @@ const scheduleVisible = async (): Promise<void> => {
   enqueueMissing(visibleNames);
 };
 
-onMounted(async () => {
-  source.value =
-    mode === "artist" ? await libraryStore.getArtistList() : await libraryStore.getAlbumList();
-  if (mode === "artist") scheduleVisible();
-});
+/** 列表请求代次：离页或新请求使迟到响应失效 */
+let listEpoch = 0;
 
-// KeepAlive：回页恢复可见调度，离页停止继续排队并收起对话框（在途项完成后仍会保存）
+/** 从当前曲库重取聚合列表，激活期间才应用最新结果 */
+const refreshList = async (): Promise<void> => {
+  const epoch = ++listEpoch;
+  try {
+    const list =
+      mode === "artist" ? await libraryStore.getArtistList() : await libraryStore.getAlbumList();
+    if (!isPageActive.value || epoch !== listEpoch) return;
+    source.value = list;
+    if (mode === "artist") void scheduleVisible();
+  } catch {
+    if (isPageActive.value && epoch === listEpoch) {
+      toast.error(t("stats.loadFailed"));
+    }
+  }
+};
+
+// KeepAlive：首次进入与回页重取聚合列表，避免专辑和歌手数量停留在首次加载值
 onActivated(() => {
-  if (mode !== "artist") return;
   activationEpoch += 1;
   isPageActive.value = true;
-  scheduleVisible();
+  void refreshList();
 });
 
+watch(
+  () => libraryStore.tracks,
+  () => {
+    if (isPageActive.value) void refreshList();
+  },
+  { flush: "post" },
+);
+
 onDeactivated(() => {
-  if (mode !== "artist") return;
   isPageActive.value = false;
+  listEpoch += 1;
+  if (mode !== "artist") return;
   avatarDialogOpen.value = false;
   cancelQueue();
 });

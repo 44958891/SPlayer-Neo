@@ -67,6 +67,19 @@ const lyricCategory: SettingCategory = {
           defaultValue: true,
         },
         {
+          key: "enableBalancedWrap",
+          type: "switch",
+          binding: { store: "settings", path: "lyric.enableBalancedWrap" },
+          defaultValue: true,
+          visible: () => lyricEngine() === "physics",
+        },
+        {
+          key: "autoGenerateWordByWord",
+          type: "switch",
+          binding: { store: "settings", path: "lyric.autoGenerateWordByWord" },
+          defaultValue: false,
+        },
+        {
           key: "cjkTransform",
           type: "select",
           binding: { store: "settings", path: "lyric.cjkTransform" },
@@ -90,7 +103,7 @@ const lyricCategory: SettingCategory = {
       ],
     },
     {
-      id: "lyricTTML",
+      id: "lyricExtensions",
       items: [
         {
           key: "enableOnlineTTMLLyric",
@@ -108,17 +121,17 @@ const lyricCategory: SettingCategory = {
           ],
         },
         {
-          key: "enableLocalTTMLOverride",
+          key: "enableLocalLyricOverride",
           type: "switch",
-          binding: { store: "settings", path: "system.localLyric.enableLocalTTMLOverride" },
+          binding: { store: "settings", path: "system.localLyric.enableLocalLyricOverride" },
           defaultValue: false,
           tag: { text: "Beta" },
           children: [
             {
-              key: "localLyricRepoDir",
+              key: "localLyricRepoDirs",
               type: "custom",
               component: LocalLyricRepoConfig,
-              binding: { store: "settings", path: "system.localLyric.repoDir" },
+              binding: { store: "settings", path: "system.localLyric.repoDirs" },
             },
           ],
         },
@@ -176,6 +189,23 @@ const lyricCategory: SettingCategory = {
           step: 1,
           defaultValue: 48,
           marks: { 30: "30", 48: "48", 64: "64" },
+        },
+        {
+          key: "translationFontSizeFollowMain",
+          type: "switch",
+          binding: { store: "settings", path: "lyric.translationFontSizeFollowMain" },
+          defaultValue: true,
+        },
+        {
+          key: "translationFontSize",
+          type: "slider",
+          binding: { store: "settings", path: "lyric.translationFontSize" },
+          min: 12,
+          max: 48,
+          step: 1,
+          defaultValue: 24,
+          marks: { 12: "12", 24: "24", 48: "48" },
+          disabled: () => useSettingsStore().lyric.translationFontSizeFollowMain,
         },
         {
           key: "fontWeight",

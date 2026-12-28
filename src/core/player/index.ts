@@ -6,7 +6,7 @@ import type {
   Track,
   TrackDetail,
 } from "@shared/types/player";
-import { TRANSITION_LOOKAHEAD_MS } from "@shared/constants/playback";
+import { AUTOMIX_LOOKAHEAD_MS, TRANSITION_LOOKAHEAD_MS } from "@shared/constants/playback";
 import type { PlaybackQualityStatus } from "@shared/types/playbackQuality";
 import type { TagEditRequest, TagWriteOutcome } from "@shared/types/tagEditor";
 import type { PersonalFmOptions } from "@/types/netease";
@@ -45,6 +45,7 @@ import {
   invalidateNextTrackPreload,
   installNextTrackPreloadWatchers,
   beginPreparedTransition,
+  peekPreparedTrack,
   finishPreparedTransition,
   scheduleNextTrackPreload,
 } from "@/services/nextTrackPreloader";
@@ -999,7 +1000,9 @@ let sourceRecoveryTrackId: string | null = null;
  * 源失效恢复
  * 重载一次后仍失败则放弃跳曲，保持恢复前的播放 / 暂停态
  */
-export const recoverFromSourceFailure = async (): Promise<void> => {
+export const recoverFromSourceFailure = async (
+  failure?: import("@shared/types/player").PlaybackFailure,
+): Promise<void> => {
   const track = useMediaStore().track;
   if (!track) return;
   const wasPlaying = useStatusStore().isPlaying;
@@ -1021,7 +1024,12 @@ export const recoverFromSourceFailure = async (): Promise<void> => {
   sourceRecoveryCount++;
   // 重载失败（重新解析的 URL 仍失效 / 加载报错，且不会再有 sourceError 兜底）→ 立即跳曲
   // 不传 forcePlay：遵从当前播放状态，暂停态下重载后保持暂停
-  const ok = await reloadCurrentTrack(undefined, false, undefined, Boolean(loadedLocalTrack));
+  const ok = await reloadCurrentTrack(
+    undefined,
+    false,
+    failure?.position,
+    Boolean(loadedLocalTrack),
+  );
   if (!ok) {
     sourceRecoveryCount = 0;
     await nextTrack(wasPlaying);
@@ -1518,9 +1526,10 @@ export const nextTrack = async (autoPlay = true): Promise<void> => {
 export const isSmartTransitionActive = (): boolean => transitionInFlight;
 
 /**
- * 在当前曲目尾部尝试以备用槽位进行自动交接
+ * 以可靠对拍计划或现有交叉过渡交接备用槽位
  * @param positionMs - 当前曲目的展示位置
  * @param preparedId - 后台通知对应的槽位，用于拒绝迟到通知
+ * @param endPositionMs - 后台确认的当前曲目有效终点
  */
 export const trySmartTransition = async (
   positionMs: number,
@@ -1532,7 +1541,7 @@ export const trySmartTransition = async (
   if (
     transitionInFlight ||
     isActiveMvSession() ||
-    settings.player.transitionMode !== "crossfade" ||
+    settings.player.transitionMode === "none" ||
     !status.isPlaying ||
     status.trackLoading ||
     status.fmMode ||
@@ -1546,7 +1555,10 @@ export const trySmartTransition = async (
   const remainingWallMs = remainingMs / Math.max(status.speed, 0.1);
   if (
     !Number.isFinite(remainingWallMs) ||
-    remainingWallMs > TRANSITION_LOOKAHEAD_MS[settings.player.transitionPreference] ||
+    remainingWallMs >
+      (settings.player.transitionMode === "automix"
+        ? AUTOMIX_LOOKAHEAD_MS
+        : TRANSITION_LOOKAHEAD_MS[settings.player.transitionPreference]) ||
     remainingWallMs < 1000
   )
     return;
@@ -1564,7 +1576,18 @@ export const trySmartTransition = async (
     )?.index,
   });
   if (!candidate) return;
-  const prepared = beginPreparedTransition(candidate.track, preparedId);
+  const slot = peekPreparedTrack(candidate.track);
+  const autoMix = settings.player.transitionMode === "automix" && slot?.autoMixStartMs != null;
+  // 不适合 AutoMix 的曲目对按设置改用交叉过渡，关闭时交给曲尾正常切歌
+  if (
+    (!autoMix &&
+      settings.player.transitionMode === "automix" &&
+      !settings.player.automixCrossfadeFallback) ||
+    (autoMix && (Math.abs(status.speed - 1) >= 0.0001 || status.pitch !== 0)) ||
+    (!autoMix && remainingWallMs > TRANSITION_LOOKAHEAD_MS[settings.player.transitionPreference])
+  )
+    return;
+  const prepared = beginPreparedTransition(candidate.track, preparedId, positionMs);
   if (!prepared?.preparedId || !prepared.source) return;
   const shouldLog = lastLoggedTransitionId !== prepared.preparedId;
   if (shouldLog) lastLoggedTransitionId = prepared.preparedId;
@@ -1572,6 +1595,7 @@ export const trySmartTransition = async (
   const oldTrackId = status.currentTrack?.id;
   const token = trackToken;
   transitionInFlight = true;
+  let completed = false;
   try {
     const result = await window.api.player.transitionPrepared(
       prepared.preparedId,
@@ -1587,11 +1611,9 @@ export const trySmartTransition = async (
         qualitySelection: prepared.source.qualitySelection,
         autoPlay: true,
       },
+      ...(autoMix ? ["automix" as const] : []),
     );
-    if (token !== trackToken) {
-      if (shouldLog) console.info("[player:transition] 交叉过渡已被新的播放操作取消");
-      return;
-    }
+    if (token !== trackToken) return;
     if (!result.success || !result.data) {
       if (shouldLog) {
         console.warn(
@@ -1611,10 +1633,6 @@ export const trySmartTransition = async (
       await nextTrack();
       return;
     }
-    console.info("[player:transition] 音频交接完成", {
-      trackId: candidate.track.id,
-      title: candidate.track.title,
-    });
     if (status.shuffleMode === "on") {
       shuffle.pushShuffleHistory(oldIndex);
       shuffle.markShufflePlayed(candidate.track.id);
@@ -1623,10 +1641,12 @@ export const trySmartTransition = async (
     const stopAfterTrack = autoClose.onTrackEnded();
     status.playIndex = candidate.index;
     await loadTrack(candidate.track, status.currentPlaybackContext, true, result, prepared.source);
+    completed = true;
     if (stopAfterTrack) await pause();
   } finally {
     transitionInFlight = false;
-    finishPreparedTransition(prepared.preparedId);
+    if (completed || token !== trackToken) finishPreparedTransition(prepared.preparedId);
+    else finishPreparedTransition(prepared.preparedId, prepared);
   }
 };
 
@@ -1687,10 +1707,17 @@ const onQueueEnded = async (): Promise<void> => {
   status.position = status.duration;
 };
 
-/** 同步播放模式到主进程 */
+/**
+ * 同步播放模式到主进程，特殊模式下回推实际生效的模式
+ * 私人 FM 持续播放且不随机，心动模式不随机
+ */
 const syncPlayMode = (): void => {
   const status = useStatusStore();
-  window.api.player.syncPlayMode(status.repeatMode, status.shuffleMode);
+  const shuffleLocked = status.heartMode || status.fmMode;
+  window.api.player.syncPlayMode(
+    status.fmMode ? "list" : status.repeatMode,
+    shuffleLocked ? "off" : status.shuffleMode,
+  );
 };
 
 /**
@@ -1699,10 +1726,16 @@ const syncPlayMode = (): void => {
  */
 export const setRepeatMode = (mode: RepeatMode): void => {
   const status = useStatusStore();
-  if (status.repeatMode === mode) return;
+  // 私人 FM 无循环，忽略切换并回推真实模式纠正系统媒体控件
+  if (status.fmMode) {
+    syncPlayMode();
+    return;
+  }
+  const changed = status.repeatMode !== mode;
   status.repeatMode = mode;
+  // 无变化时也回推：系统媒体控件可能请求了应用不支持的模式，需要把真实模式纠正回去
   syncPlayMode();
-  toast.info(i18n.global.t(`player.repeatMode.${mode}`), { icon: false });
+  if (changed) toast.info(i18n.global.t(`player.repeatMode.${mode}`), { icon: false });
 };
 
 /** 循环切换循环模式：list → one → list */
@@ -1725,9 +1758,11 @@ export const toggleShuffleMode = (): void => {
  */
 export const setShuffleMode = (mode: ShuffleMode): void => {
   const status = useStatusStore();
-  // 心动模式下忽略
-  if (status.heartMode) return;
-  if (status.shuffleMode === mode) return;
+  // 心动 / 私人 FM 禁止随机、模式无变化时不必洗牌，但都要回推真实模式纠正系统媒体控件
+  if (status.heartMode || status.fmMode || status.shuffleMode === mode) {
+    syncPlayMode();
+    return;
+  }
   status.shuffleMode = mode;
   if (mode === "on") {
     // 队列顺序保持不动：只开新一轮随机（当前曲记为已播），播放位置无需移动
@@ -1930,6 +1965,7 @@ export const moveInQueue = (fromIndex: number, toIndex: number): void => {
 };
 
 let unsubscribe: (() => void) | null = null;
+let stopPlayModeSync: (() => void) | null = null;
 let initialized = false;
 
 /** 初始化播放器 */
@@ -1993,6 +2029,8 @@ export const initPlayer = async (): Promise<void> => {
     (liked) => window.api.player.syncLikeState(liked),
     { immediate: true },
   );
+  // 进入或退出心动 / 私人 FM 时生效的随机、循环模式随之变化
+  stopPlayModeSync = watch([() => status.heartMode, () => status.fmMode], () => syncPlayMode());
   window.api.nowPlaying.onLyricOffsetChange(({ offsetMs }) => {
     status.lyricOffsetMs = offsetMs;
     media.updateLyricIndex(playback.getCurrentTime() + offsetMs);
@@ -2068,6 +2106,8 @@ export const restoreLastTrack = async (): Promise<void> => {
 export const disposePlayer = (): void => {
   disposeMvPlaybackSession();
   disposeNextTrackPreload();
+  stopPlayModeSync?.();
+  stopPlayModeSync = null;
   if (unsubscribe) {
     unsubscribe();
     unsubscribe = null;

@@ -30,6 +30,8 @@ export interface SSliderProps {
   centerFill?: boolean;
   /** 封面主题模式 */
   cover?: boolean;
+  /** 已播放部分发光（用于播放过渡反馈） */
+  glow?: boolean;
 }
 
 const props = withDefaults(defineProps<SSliderProps>(), {
@@ -48,6 +50,7 @@ const props = withDefaults(defineProps<SSliderProps>(), {
   vertical: false,
   centerFill: false,
   cover: false,
+  glow: false,
 });
 
 const emit = defineEmits<{
@@ -253,6 +256,7 @@ const onPointerUp = (): void => {
     :class="[
       disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer',
       vertical ? 'flex flex-col items-center h-full' : '',
+      glow && 's-slider--glow',
     ]"
     :style="{
       '--s-slider-progress': progressPercent,
@@ -448,3 +452,43 @@ const onPointerUp = (): void => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.s-slider--glow .s-slider-fill {
+  --s-slider-glow: 0.4;
+  --s-slider-glow-color: var(--s-primary);
+  animation: s-slider-breathe 1.4s ease-in-out infinite alternate;
+}
+
+.s-slider--glow .s-slider-fill.bg-cover\/100 {
+  --s-slider-glow-color: var(--s-cover);
+}
+
+.dark .s-slider--glow .s-slider-fill {
+  --s-slider-glow: 1;
+}
+
+/* 发光随应用减弱动画与系统偏好一并关闭，避免持续闪烁 */
+html[data-reduced-motion] .s-slider--glow .s-slider-fill {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .s-slider--glow .s-slider-fill {
+    animation: none;
+  }
+}
+
+@keyframes s-slider-breathe {
+  from {
+    box-shadow:
+      0 0 3px 0.5px rgb(var(--s-slider-glow-color) / calc(0.8 * var(--s-slider-glow))),
+      0 0 8px 1px rgb(var(--s-slider-glow-color) / calc(0.35 * var(--s-slider-glow)));
+  }
+  to {
+    box-shadow:
+      0 0 4px 1px rgb(var(--s-slider-glow-color) / calc(0.95 * var(--s-slider-glow))),
+      0 0 12px 2px rgb(var(--s-slider-glow-color) / calc(0.5 * var(--s-slider-glow)));
+  }
+}
+</style>

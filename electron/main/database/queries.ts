@@ -2,7 +2,7 @@ import path from "node:path";
 import type { Track, Artist, Album, AudioQuality } from "@shared/types/player";
 import type { QualityProvenance } from "@shared/types/quality";
 import { validateQualityProvenance } from "@shared/utils/qualityProvenance";
-import type { AlbumSummary, ArtistSummary } from "@shared/types/library";
+import type { AlbumSummary, ArtistSummary, LibraryQuickSearchResult } from "@shared/types/library";
 import type { LibraryStats } from "@shared/types/stats";
 import { getDb } from "./index";
 
@@ -16,6 +16,10 @@ interface TrackRow {
   cue_end_ms: number | null;
   title: string;
   track?: number;
+  /** 碟号，从 1 开始 */
+  disc?: number | null;
+  /** 流派/风格 */
+  genre?: string | null;
   artists: string;
   album: string | null;
   duration: number;
@@ -84,6 +88,7 @@ const rowToTrack = (row: TrackRow): Track => {
           bitsPerSample: row.bits_per_sample ?? 0,
         }
       : undefined;
+  const album = row.album ? (JSON.parse(row.album) as Album) : undefined;
 
   return {
     id: row.id,
@@ -95,8 +100,12 @@ const rowToTrack = (row: TrackRow): Track => {
     cueEndMs: row.cue_end_ms ?? undefined,
     title: row.title,
     track: row.track ?? undefined,
+    disc: row.disc ?? undefined,
+    // 本地文件的 tag 年份随 album JSON 持久化，回读时同步为曲目年份
+    year: album?.year,
+    genre: row.genre ?? undefined,
     artists: JSON.parse(row.artists) as Artist[],
-    album: row.album ? (JSON.parse(row.album) as Album) : undefined,
+    album,
     duration: row.duration,
     cover: row.cover ?? undefined,
     fileSize: row.file_size ?? undefined,
@@ -173,6 +182,10 @@ export interface UpsertTrack {
   cueEndMs?: number;
   title: string;
   track?: number;
+  /** 碟号，从 1 开始 */
+  disc?: number;
+  /** 流派/风格；年份不落列，随 album JSON 保存 */
+  genre?: string;
   artists: Artist[];
   album?: Album;
   duration: number;
@@ -193,9 +206,9 @@ export const upsertTracks = (tracks: UpsertTrack[]): void => {
   const d = getDb();
   const stmt = d.prepare(`
     INSERT OR REPLACE INTO tracks
-      (id, path, cue_path, cue_audio_path, cue_start_ms, cue_end_ms, title, track, artists, album, duration, cover, codec, sample_rate, bit_rate, channels, bits_per_sample, file_size, file_mtime, file_ctime, scanned_at)
+      (id, path, cue_path, cue_audio_path, cue_start_ms, cue_end_ms, title, track, disc, artists, album, genre, duration, cover, codec, sample_rate, bit_rate, channels, bits_per_sample, file_size, file_mtime, file_ctime, scanned_at)
     VALUES
-      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const now = Date.now();
   const tx = d.transaction(() => {
@@ -209,8 +222,10 @@ export const upsertTracks = (tracks: UpsertTrack[]): void => {
         t.cueEndMs ?? null,
         t.title,
         t.track ?? null,
+        t.disc ?? null,
         JSON.stringify(t.artists),
         t.album ? JSON.stringify(t.album) : null,
+        t.genre ?? null,
         t.duration,
         t.cover ?? null,
         t.codec ?? null,
@@ -273,6 +288,73 @@ export const searchTracks = (query: string): Track[] => {
   return rows.map(rowToTrack);
 };
 
+/**
+ * 搜索窗用的本地曲库分组搜索，只按名称字段匹配，避免命中 JSON 键名
+ * @param keyword - 搜索关键词
+ * @returns 歌曲、专辑、歌手各自的少量匹配结果
+ */
+export const quickSearchLibrary = (keyword: string): LibraryQuickSearchResult => {
+  const params = { pattern: `%${keyword.replace(/[%_\\]/g, "\\$&")}%` };
+  const database = getDb();
+  const trackRows = database
+    .prepare(
+      `${trackSelect()}
+       WHERE (t.title LIKE @pattern ESCAPE '\\'
+         OR json_extract(t.album, '$.name') LIKE @pattern ESCAPE '\\'
+         OR EXISTS (
+           SELECT 1 FROM json_each(t.artists) a
+           WHERE json_extract(a.value, '$.name') LIKE @pattern ESCAPE '\\'
+         ))
+         AND ${excludeCueContainer("t.path")}
+       ORDER BY t.title LIKE @pattern ESCAPE '\\' DESC, t.id
+       LIMIT 5`,
+    )
+    .all(params) as TrackRow[];
+  const albumRows = database
+    .prepare(
+      `SELECT
+         json_extract(t.album, '$.name') AS name,
+         MAX(CASE WHEN t.cover IS NOT NULL THEN t.cover END) AS cover,
+         MAX(t.artists) AS artists,
+         COUNT(*) AS trackCount
+       FROM tracks t
+       WHERE json_extract(t.album, '$.name') LIKE @pattern ESCAPE '\\'
+         AND ${excludeCueContainer("t.path")}
+       GROUP BY name
+       ORDER BY name
+       LIMIT 3`,
+    )
+    .all(params) as { name: string; cover: string | null; artists: string; trackCount: number }[];
+  const artistRows = database
+    .prepare(
+      `SELECT
+         MIN(TRIM(json_extract(a.value, '$.name'))) AS name,
+         COUNT(DISTINCT t.id) AS trackCount,
+         MAX(CASE WHEN t.cover IS NOT NULL THEN t.cover END) AS cover
+       FROM tracks t, json_each(t.artists) a
+       WHERE json_extract(a.value, '$.name') LIKE @pattern ESCAPE '\\'
+         AND ${excludeCueContainer("t.path")}
+       GROUP BY LOWER(TRIM(json_extract(a.value, '$.name')))
+       ORDER BY name
+       LIMIT 3`,
+    )
+    .all(params) as { name: string; trackCount: number; cover: string | null }[];
+  return {
+    tracks: trackRows.map(rowToTrack),
+    albums: albumRows.map((row) => ({
+      name: row.name,
+      cover: row.cover ?? undefined,
+      artist: (JSON.parse(row.artists) as Artist[]).map((artist) => artist.name).join(" / "),
+      trackCount: row.trackCount,
+    })),
+    artists: artistRows.map((row) => ({
+      name: row.name,
+      trackCount: row.trackCount,
+      cover: row.cover ?? undefined,
+    })),
+  };
+};
+
 /** 删除指定目录下的所有曲目 */
 export const deleteTracksByDir = (dir: string): void => {
   const prefix = dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + path.sep;
@@ -322,14 +404,14 @@ export const getArtistList = (): ArtistSummary[] => {
   const rows = getDb()
     .prepare(
       `SELECT
-         json_extract(a.value, '$.name') AS name,
+         MIN(TRIM(json_extract(a.value, '$.name'))) AS name,
          COUNT(DISTINCT t.id) AS trackCount,
          MAX(CASE WHEN t.cover IS NOT NULL THEN t.cover END) AS cover
        FROM tracks t, json_each(t.artists) a
        WHERE json_extract(a.value, '$.name') IS NOT NULL
          AND TRIM(json_extract(a.value, '$.name')) != ''
          AND ${excludeCueContainer("t.path")}
-       GROUP BY name`,
+       GROUP BY LOWER(TRIM(json_extract(a.value, '$.name')))`,
     )
     .all() as { name: string; trackCount: number; cover: string | null }[];
   return rows.map((row) => ({
@@ -339,11 +421,12 @@ export const getArtistList = (): ArtistSummary[] => {
   }));
 };
 
-/** 按专辑名获取全部曲目 */
+/** 按专辑名获取全部曲目；先碟号后音轨号排序（缺号排末尾、同号按路径兜底），否则顺序随并行扫描入库顺序随机 */
 export const getAlbumTracks = (albumName: string): Track[] => {
   const rows = getDb()
     .prepare(
-      `${trackSelect()} WHERE json_extract(t.album, '$.name') = ? AND ${excludeCueContainer("t.path")}`,
+      `${trackSelect()} WHERE json_extract(t.album, '$.name') = ? AND ${excludeCueContainer("t.path")}
+       ORDER BY t.disc IS NULL, t.disc, t.track IS NULL, t.track, t.path`,
     )
     .all(albumName) as TrackRow[];
   return rows.map(rowToTrack);
@@ -355,7 +438,7 @@ export const getArtistTracks = (artistName: string): Track[] => {
     .prepare(
       `SELECT DISTINCT t.*, ${dlProvenanceCol("t")} AS dl_provenance
        FROM tracks t, json_each(t.artists) a
-       WHERE LOWER(json_extract(a.value, '$.name')) = LOWER(?)
+       WHERE LOWER(TRIM(json_extract(a.value, '$.name'))) = LOWER(TRIM(?))
          AND ${excludeCueContainer("t.path")}`,
     )
     .all(artistName) as TrackRow[];
@@ -386,7 +469,7 @@ export const getLibraryStats = (): LibraryStats => {
 
   const artistRow = d
     .prepare(
-      `SELECT COUNT(DISTINCT json_extract(a.value, '$.name')) AS count
+      `SELECT COUNT(DISTINCT LOWER(TRIM(json_extract(a.value, '$.name')))) AS count
        FROM tracks t, json_each(t.artists) a
        WHERE json_extract(a.value, '$.name') IS NOT NULL
          AND TRIM(json_extract(a.value, '$.name')) != ''

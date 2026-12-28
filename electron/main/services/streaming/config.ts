@@ -63,27 +63,49 @@ const encryptPassword = (password: string): string => {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error("系统安全存储不可用，无法保存流媒体密码");
   }
-  if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") {
-    throw new Error("请启用系统密钥环后保存流媒体密码");
-  }
+  // Linux basic_text 不再单独拒绝：Electron 15+ 该后端下 isEncryptionAvailable 为 false，
+  // 由上面的统一守卫提示；后端可用时按当前系统密文保存
   return `safe:v1:${safeStorage.encryptString(password).toString("base64")}`;
 };
 
 /**
- * 解密服务器密码
- * @param encrypted - 加密内容
+ * 解密服务器密码，并把 1.1.0 的 base64 明文迁移为系统密文
+ * 真实模型：无加密 fallback（Linux basic_text）时 1.1.0 直接保存 base64(UTF-8 明文)；
+ * 更早版本保存 base64(系统密文)。带 safe:v1: 前缀的一律不参与迁移
+ * @param server - 持久化配置
  * @returns 明文密码
  */
-const decryptPassword = (encrypted: string): string => {
+const decryptPassword = (server: PersistedServer): string => {
+  const encrypted = server.encryptedPassword;
   if (!encrypted) return "";
-  if (!safeStorage.isEncryptionAvailable())
-    throw new Error("系统安全存储不可用，无法读取流媒体密码");
+  const isLegacy = !encrypted.startsWith("safe:v1:");
   const buffer = Buffer.from(encrypted.replace(/^safe:v1:/, ""), "base64");
-  try {
-    return safeStorage.decryptString(buffer);
-  } catch {
-    throw new Error("无法解密流媒体密码，请在服务器设置中重新输入密码");
+  if (safeStorage.isEncryptionAvailable()) {
+    try {
+      return safeStorage.decryptString(buffer);
+    } catch {
+      // 密钥环可用但解密失败：继续按迁移规则判断
+    }
   }
+  // v10/v11 等 v1x 开头是 Windows DPAPI / macOS / Linux 密文，解不开只能要求重新输入；
+  // 其余无前缀旧数据且解密失败，才视为 1.1.0 的 base64 明文，避免把任意 base64 误迁移
+  const isLegacyPlainText = isLegacy && !/^v1\d/.test(buffer.toString("latin1", 0, 3));
+  if (!isLegacyPlainText) {
+    throw new Error(
+      isLegacy || safeStorage.isEncryptionAvailable()
+        ? "无法解密流媒体密码，请在服务器设置中重新输入密码"
+        : "系统安全存储不可用，无法读取流媒体密码",
+    );
+  }
+  const password = buffer.toString("utf-8");
+  try {
+    // 迁移为系统密文并回写；密钥环不可用时这里会抛出，保留原值下次再试
+    server.encryptedPassword = encryptPassword(password);
+    save();
+  } catch {
+    // 本次按明文使用，不落盘
+  }
+  return password;
 };
 
 /**
@@ -109,7 +131,7 @@ const toServerConfig = (server: PersistedServer): StreamingServerConfig => ({
  */
 const toRuntimeConfig = (server: PersistedServer): StreamingRuntimeConfig => ({
   ...toServerConfig(server),
-  password: decryptPassword(server.encryptedPassword),
+  password: decryptPassword(server),
 });
 
 /**
@@ -228,7 +250,7 @@ export const createTestStreamingServer = (
   serverId?: string,
 ): StreamingRuntimeConfig => {
   const saved = serverId ? getState().servers.find((server) => server.id === serverId) : undefined;
-  const password = input.password || (saved ? decryptPassword(saved.encryptedPassword) : "");
+  const password = input.password || (saved ? decryptPassword(saved) : "");
 
   const base = {
     id: `__test__:${crypto.randomUUID()}`,

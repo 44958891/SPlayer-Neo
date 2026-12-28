@@ -106,6 +106,91 @@ describe("流媒体协议契约", () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain("/Items?UserId=user-id");
   });
 
+  it("Jellyfin 映射碟号、音轨号、年份与流派", async () => {
+    fetchMock.mockResolvedValue(
+      response({
+        Items: [
+          {
+            Id: "song",
+            Name: "歌曲",
+            AlbumId: "album",
+            Album: "专辑",
+            AlbumArtist: "专辑歌手",
+            IndexNumber: 3,
+            ParentIndexNumber: 2,
+            ProductionYear: 2023,
+            Genres: ["Pop", " Rock "],
+          },
+          {
+            Id: "song2",
+            Name: "脏数据",
+            IndexNumber: 0,
+            ParentIndexNumber: -1,
+            ProductionYear: 0,
+            Genres: [],
+          },
+        ],
+      }),
+    );
+    const tracks = await jellyfinAdapter.listSongs(config);
+    expect(tracks[0].disc).toBe(2);
+    expect(tracks[0].track).toBe(3);
+    expect(tracks[0].year).toBe(2023);
+    expect(tracks[0].genre).toBe("Pop / Rock");
+    expect(tracks[0].album?.artist).toBe("专辑歌手");
+    expect(tracks[0].album?.year).toBe(2023);
+    // 非正数与空列表不得编造字段
+    expect(tracks[1].disc).toBeUndefined();
+    expect(tracks[1].track).toBeUndefined();
+    expect(tracks[1].year).toBeUndefined();
+    expect(tracks[1].genre).toBeUndefined();
+  });
+
+  it("Subsonic 映射碟号、音轨号、年份与流派（含 OpenSubsonic genres 回退）", async () => {
+    fetchMock.mockResolvedValue(
+      response({
+        "subsonic-response": {
+          status: "ok",
+          album: {
+            id: "album",
+            song: [
+              {
+                id: "s1",
+                title: "歌曲",
+                album: "专辑",
+                albumId: "album",
+                albumArtist: "专辑歌手",
+                track: 4,
+                discNumber: 1,
+                year: 1998,
+                genre: " Jazz ",
+              },
+              {
+                id: "s2",
+                title: "扩展流派",
+                genres: [{ name: "Ambient" }, { name: "  " }],
+                track: 0,
+                discNumber: 0,
+                year: 0,
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const tracks = await subsonicAdapter.getAlbumSongs({ ...config, type: "subsonic" }, "album");
+    expect(tracks[0].disc).toBe(1);
+    expect(tracks[0].track).toBe(4);
+    expect(tracks[0].year).toBe(1998);
+    expect(tracks[0].genre).toBe("Jazz");
+    expect(tracks[0].album?.artist).toBe("专辑歌手");
+    expect(tracks[0].album?.year).toBe(1998);
+    expect(tracks[1].disc).toBeUndefined();
+    expect(tracks[1].track).toBeUndefined();
+    expect(tracks[1].year).toBeUndefined();
+    expect(tracks[1].genre).toBe("Ambient");
+  });
+
   it("收藏更新使用服务器返回的状态，不乐观假定成功", async () => {
     fetchMock.mockResolvedValue(response({ IsFavorite: false }));
     expect(await jellyfinAdapter.setFavorite(config, "song", true)).toBe(false);

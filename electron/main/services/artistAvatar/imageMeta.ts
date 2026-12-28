@@ -5,8 +5,8 @@
 
 import crypto from "node:crypto";
 
-/** 允许下载头像的 CDN 域后缀（网易 / QQ 官方图床） */
-const ALLOWED_HOST_SUFFIXES = [".126.net", ".gtimg.cn"];
+/** 允许下载头像的 CDN 域后缀（网易 / QQ / 酷狗 / 酷我 官方图床） */
+const ALLOWED_HOST_SUFFIXES = [".126.net", ".gtimg.cn", ".kugou.com", ".kuwo.cn"];
 
 /** 解压炸弹像素上限（宽高各自不超过该值） */
 export const AVATAR_MAX_PIXELS = 8192;
@@ -147,7 +147,7 @@ export const buildLocalAvatarFileName = (bytes: Buffer): string => {
 };
 
 /**
- * 平台 ID 只允许字母数字（网易数字 id / QQ singerMID），杜绝文件名注入
+ * 平台 ID 只允许字母数字（网易数字 id / QQ singerMID / 酷狗 AuthorId / 酷我 ARTISTID），杜绝文件名注入
  * @param platformId - 原始 ID
  * @returns 消毒后的 ID，空串表示无效
  */
@@ -167,7 +167,8 @@ export const avatarUrlForFileName = (filename: string): string =>
   `artist-avatar://image/${filename}`;
 
 /** 文件名严格白名单：官方平台（平台名+字母数字 id+16 位 hex 内容 hash）或手动本地（纯内容 hash） */
-const FILENAME_PATTERN = /^(?:(?:netease|qqmusic)-[0-9a-zA-Z]{1,64}|local)-[0-9a-f]{16}\.jpg$/;
+const FILENAME_PATTERN =
+  /^(?:(?:netease|qqmusic|kugou|kuwo)-[0-9a-zA-Z]{1,64}|local)-[0-9a-f]{16}\.jpg$/;
 
 /**
  * 校验协议请求中的文件名是否为合法落盘产物，杜绝任意本地文件读取

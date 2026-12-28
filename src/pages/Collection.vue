@@ -22,6 +22,7 @@ import IconMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconCopy from "~icons/lucide/copy";
 import IconMaterialSymbolsFavoriteOutlineRounded from "~icons/material-symbols/favorite-outline-rounded";
 import { sortTracks } from "@/utils/trackSort";
+import { buildAlbumDiscs, buildDiscLayout } from "@/utils/albumDiscs";
 import { useStatusStore } from "@/stores/status";
 
 const { t } = useI18n();
@@ -151,8 +152,15 @@ const playbackContext = computed<PlaybackContext | undefined>(() => {
 
 const handlePlayAll = () => {
   if (!collection.value?.tracks.length) return;
-  const ordered = sortTracks(collection.value.tracks, status.sortField, status.sortOrder);
-  player.playFrom(ordered, 0, playbackContext.value);
+  const tracks = collection.value.tracks;
+  // 多碟专辑默认播放顺序与列表分碟展示一致；用户排序激活时仍按排序
+  if (status.sortField === "none") {
+    const album = type === "album" ? buildAlbumDiscs(tracks) : null;
+    const layout = album ? buildDiscLayout(album, tracks, false) : null;
+    player.playFrom(layout?.items ?? tracks, 0, playbackContext.value);
+    return;
+  }
+  player.playFrom(sortTracks(tracks, status.sortField, status.sortOrder), 0, playbackContext.value);
 };
 
 const searchQuery = ref("");

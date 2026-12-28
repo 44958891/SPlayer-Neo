@@ -205,6 +205,10 @@ const handleApplyCandidate = (candidate: ArtistAvatarCandidate): void => {
   });
 };
 
+/** 平台展示名（四源官方标签） */
+const platformLabel = (platform: ArtistAvatarCandidate["platform"]): string =>
+  t(`library.artistAvatar.${platform}`);
+
 /** 从本地文件选择（主进程弹选择器，图片复制进持久目录并锁定） */
 const handlePickLocal = (): void => {
   runAction(async () => {
@@ -290,6 +294,16 @@ onDeactivated(() => {
     batchStopped.value = true;
   }
 });
+
+/** 按失败原因显示标签，避免把平台异常误报为没有歌手 */
+const missingLabel = (record?: ArtistAvatarRecord): string =>
+  t(
+    record?.missReason === "network"
+      ? "library.artistAvatar.tagNetwork"
+      : record?.missReason === "invalid"
+        ? "library.artistAvatar.tagInvalid"
+        : "library.artistAvatar.tagMissing",
+  );
 
 /** 目标行的状态标签 */
 const targetStatus = (
@@ -431,7 +445,7 @@ const setOpen = (value: boolean): void => {
             type="default"
             variant="soft"
           >
-            {{ t("library.artistAvatar.tagMissing") }}
+            {{ missingLabel(targetStatus(name).record) }}
           </STag>
           <STag
             v-else-if="targetStatus(name).type === 'pending'"
@@ -491,7 +505,7 @@ const setOpen = (value: boolean): void => {
               type="default"
               variant="soft"
             >
-              {{ t("library.artistAvatar.tagMissing") }}
+              {{ missingLabel(singleRecord ?? undefined) }}
             </STag>
             <STag
               v-if="singleRecord?.lockSource === 'manual-image'"
@@ -571,10 +585,7 @@ const setOpen = (value: boolean): void => {
             :aria-label="
               t('library.artistAvatar.chooseCandidate', {
                 name: candidate.name,
-                platform:
-                  candidate.platform === 'netease'
-                    ? t('library.artistAvatar.netease')
-                    : t('library.artistAvatar.qqmusic'),
+                platform: platformLabel(candidate.platform),
               })
             "
             class="min-w-0 flex flex-col items-center gap-1.5 p-3 rounded-xl border border-solid border-on-surface/10 bg-on-surface/3 text-on-surface cursor-pointer transition-colors hover:bg-on-surface/8 focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-50 disabled:cursor-wait"
@@ -586,11 +597,7 @@ const setOpen = (value: boolean): void => {
               {{ candidate.name }}
             </span>
             <STag size="tiny" round type="default" variant="soft">
-              {{
-                candidate.platform === "netease"
-                  ? t("library.artistAvatar.netease")
-                  : t("library.artistAvatar.qqmusic")
-              }}
+              {{ platformLabel(candidate.platform) }}
             </STag>
           </button>
         </div>

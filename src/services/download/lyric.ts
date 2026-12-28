@@ -6,16 +6,17 @@
 
 import type { Track } from "@shared/types/player";
 import type { LyricFormat, LyricInput } from "@shared/types/lyrics";
+
 import { isPlatform } from "@shared/types/platform";
 import { buildDownloadLyric } from "@/utils/lyric/serialize";
 import {
   isBetterFormat,
   isPluginLyricPreferred,
-  resolveLocalRepoLyric,
   resolveOnlineByPreference,
   resolvePluginLyric,
   resolveStreamingByPreference,
   resolveTTMLOverlay,
+  resolveUserLyric,
   type OnlineResult,
   type ResolvedLyric,
 } from "@/services/lyric/resolve";
@@ -23,11 +24,14 @@ import {
 /** 下载用歌词 */
 export interface DownloadLyric extends LyricInput {
   format: LyricFormat;
+  /** 与基准比较得出的时间校正量，序列化时写入校正后的时间 */
+  timeShiftMs?: number;
 }
 
 /** 转为下载歌词结构 */
 const toDownloadLyric = (lyric: ResolvedLyric): DownloadLyric => ({
   format: lyric.source.format,
+  timeShiftMs: lyric.source.timeShiftMs,
   ...lyric.input,
 });
 
@@ -47,7 +51,10 @@ const resolveOnlineDownloadLyric = async (
   online: OnlineResult | null,
 ): Promise<DownloadLyric | null> => {
   if (!online) return null;
-  const ttml = await resolveTTMLOverlay(track, online);
+  const ttml = await resolveTTMLOverlay(track, {
+    format: online.source.format,
+    content: online.input.content,
+  });
   return (
     toUsableDownloadLyric(ttml) ??
     toUsableDownloadLyric({ source: online.source, input: online.input })
@@ -60,14 +67,17 @@ const resolveOnlineDownloadLyric = async (
  * @returns 歌词文本与格式；无歌词返回 null
  */
 export const resolveDownloadLyric = async (track: Track): Promise<DownloadLyric | null> => {
-  const local = toUsableDownloadLyric(await resolveLocalRepoLyric(track));
-  if (local) return local;
+  // 用户指定（手动选择 / 本地歌词库）优先，且不被 TTML 升级覆盖
+  const userLyric = toUsableDownloadLyric(await resolveUserLyric(track));
+  if (userLyric) return userLyric;
 
   // 流媒体
   if (track.source === "streaming") {
     // 插件优选：请求先行发出，与正常来源并发
     const pluginTask = isPluginLyricPreferred() ? resolvePluginLyric(track) : null;
-    const streaming = toUsableDownloadLyric(await resolveStreamingByPreference(track));
+    const streaming = toUsableDownloadLyric(
+      await resolveStreamingByPreference(track, { sequential: true }),
+    );
     if (pluginTask) {
       const plugin = toUsableDownloadLyric(await pluginTask);
       if (plugin && isBetterFormat(plugin.format, streaming?.format ?? null)) return plugin;
@@ -80,7 +90,7 @@ export const resolveDownloadLyric = async (track: Track): Promise<DownloadLyric 
   if (isPlatform(track.source)) {
     // 插件优选：请求先行发出，与正常来源并发
     const pluginTask = isPluginLyricPreferred() ? resolvePluginLyric(track) : null;
-    const online = await resolveOnlineByPreference(track, { hasLocal: false, localFormat: null });
+    const online = await resolveOnlineByPreference(track, { sequential: true });
     const onlineLyric = await resolveOnlineDownloadLyric(track, online);
     if (pluginTask) {
       const plugin = toUsableDownloadLyric(await pluginTask);

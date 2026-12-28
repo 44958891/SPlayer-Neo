@@ -35,6 +35,8 @@ import { CommentsApi } from "@shared/types/comment";
 import { AiModelApi } from "@shared/types/ai";
 import { PlaylistApi } from "@shared/types/playlist";
 import { OpenccApi } from "@shared/types/opencc";
+import { MotionCoverApi } from "@shared/types/motionCover";
+import type { AutoMixApi } from "@shared/types/automix";
 
 declare global {
   interface Window {
@@ -42,6 +44,7 @@ declare global {
     api: {
       config: ConfigApi;
       player: PlayerApi;
+      automix: AutoMixApi;
       system: {
         installType: "nsis" | "portable" | "appx" | "dmg" | "appimage";
         platform: NodeJS.Platform;
@@ -65,7 +68,8 @@ declare global {
         saveFile: (
           data: ArrayBuffer,
           fileName: string,
-        ) => Promise<{ success: boolean; path?: string; error?: string }>;
+          options?: { title?: string },
+        ) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
         resolveRedirect: (
           url: string,
         ) => Promise<{ success: boolean; url?: string; error?: string }>;
@@ -93,6 +97,7 @@ declare global {
       cloud: CloudUploadApi;
       lyrics: LyricsApi;
       opencc: OpenccApi;
+      motionCover: MotionCoverApi;
       comments: CommentsApi;
       download: DownloadApi;
       mv: MvApi;

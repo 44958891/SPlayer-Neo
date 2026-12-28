@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use napi::bindgen_prelude::*;
@@ -30,6 +30,12 @@ pub struct JsScannedTrack {
     pub album: Option<String>,
     /// 音轨编号
     pub track: Option<u16>,
+    /// 碟号，从 1 开始
+    pub disc: Option<u16>,
+    /// 发行年份
+    pub year: Option<u32>,
+    /// 流派/风格
+    pub genre: Option<String>,
     /// 时长（秒）
     pub duration: f64,
     pub codec: String,
@@ -55,6 +61,9 @@ impl From<scanner::ScannedTrack> for JsScannedTrack {
             artist: track.artist,
             album: track.album,
             track: track.track,
+            disc: track.disc,
+            year: track.year,
+            genre: track.genre,
             duration: track.duration,
             codec: track.codec,
             sample_rate: track.sample_rate,
@@ -188,18 +197,18 @@ pub fn cancel_scan() {
 /// @param coverCacheDir - 封面缩略图缓存目录，缺省不生成缩略图
 #[napi]
 pub async fn probe_track_file(
-  path: String,
-  cover_cache_dir: Option<String>,
+    path: String,
+    cover_cache_dir: Option<String>,
 ) -> Result<Option<JsScannedTrack>> {
-  tokio::task::spawn_blocking(move || {
-    let mut track = scanner::probe_fast(&path, cover_cache_dir.as_deref())?;
-    if let Some((mtime, ctime, size)) = scanner::file_stat(std::path::Path::new(&path)) {
-      track.mtime = mtime;
-      track.ctime = ctime;
-      track.file_size = size;
-    }
-    Some(JsScannedTrack::from(track))
-  })
-  .await
-  .map_err(|e| Error::from_reason(format!("探测任务失败: {e}")))
+    tokio::task::spawn_blocking(move || {
+        let mut track = scanner::probe_fast(&path, cover_cache_dir.as_deref())?;
+        if let Some((mtime, ctime, size)) = scanner::file_stat(std::path::Path::new(&path)) {
+            track.mtime = mtime;
+            track.ctime = ctime;
+            track.file_size = size;
+        }
+        Some(JsScannedTrack::from(track))
+    })
+    .await
+    .map_err(|e| Error::from_reason(format!("探测任务失败: {e}")))
 }

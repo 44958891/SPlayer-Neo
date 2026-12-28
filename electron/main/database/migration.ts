@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 /** 当前 schema 版本 */
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 16;
 
 type TableInfoRow = { name: string };
 
@@ -229,6 +229,48 @@ export const migrate = (d: Database.Database): void => {
         ON artist_avatars(platform, platform_id);
     `);
     v = 13;
+  }
+
+  // v13 → v14: 曲目随存碟号与流派；年份随 album JSON 保存，不另立列
+  // tracks 由初始化建表块先行创建，这里兜底 tableExists 防极简 fixture 库缺表
+  if (v < 14) {
+    if (tableExists(d, "tracks")) {
+      if (!hasColumn(d, "tracks", "disc")) {
+        d.exec("ALTER TABLE tracks ADD COLUMN disc INTEGER");
+      }
+      if (!hasColumn(d, "tracks", "genre")) {
+        d.exec("ALTER TABLE tracks ADD COLUMN genre TEXT");
+      }
+    }
+    v = 14;
+  }
+
+  // v14 → v15: 动态封面匹配缓存表；无历史数据迁移，旧库直接补建
+  if (v < 15) {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS motion_cover_cache (
+        fingerprint TEXT PRIMARY KEY,
+        video_url TEXT,
+        matched_at INTEGER NOT NULL
+      );
+    `);
+    v = 15;
+  }
+
+  // v15 → v16: 用户手动选择的歌词表；无历史数据迁移，旧库直接补建
+  if (v < 16) {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS lyric_manual_match (
+        track_key TEXT PRIMARY KEY,
+        platform TEXT NOT NULL,
+        platform_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        artist TEXT NOT NULL,
+        duration INTEGER,
+        picked_at INTEGER NOT NULL
+      );
+    `);
+    v = 16;
   }
 
   // 版本无关部分

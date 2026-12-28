@@ -132,11 +132,7 @@ mod tests {
     #[test]
     fn ignores_a_quiet_passage_when_music_returns() {
         let file = fixture("returns", 20, |time| {
-            if time < 5.0 || time > 18.0 {
-                0.1
-            } else {
-                0.0
-            }
+            if time < 5.0 || time > 18.0 { 0.1 } else { 0.0 }
         });
         assert_eq!(
             analyze_tail(file.to_str().unwrap(), 0.0, 20.0, || false).unwrap(),

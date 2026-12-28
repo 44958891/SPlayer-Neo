@@ -77,9 +77,15 @@ describe("头像图片安全", () => {
   it("下载源白名单：仅 https 官方 CDN，http 与第三方拒绝", () => {
     expect(isAllowedAvatarSource("https://p1.music.126.net/abc.jpg")).toBe(true);
     expect(isAllowedAvatarSource("https://y.gtimg.cn/music/photo_new/a.jpg")).toBe(true);
+    expect(isAllowedAvatarSource("https://singerimg.kugou.com/uploadpic/softhead/480/a.jpg")).toBe(
+      true,
+    );
+    expect(isAllowedAvatarSource("https://img3.kuwo.cn/star/starheads/500/a.jpg")).toBe(true);
     expect(isAllowedAvatarSource("http://p1.music.126.net/abc.jpg")).toBe(false);
+    expect(isAllowedAvatarSource("http://img3.kuwo.cn/star/starheads/500/a.jpg")).toBe(false);
     expect(isAllowedAvatarSource("https://evil.example.com/abc.jpg")).toBe(false);
     expect(isAllowedAvatarSource("https://music.126.net.evil.com/abc.jpg")).toBe(false);
+    expect(isAllowedAvatarSource("https://evil.com/kugou.com/a.jpg")).toBe(false);
     expect(isAllowedAvatarSource("not a url")).toBe(false);
   });
 
@@ -101,6 +107,17 @@ describe("头像图片安全", () => {
     const local = buildLocalAvatarFileName(Buffer.from("manual"));
     expect(local).toMatch(/^local-[0-9a-f]{16}\.jpg$/);
     expect(isSafeAvatarFileName(local)).toBe(true);
+  });
+
+  it("酷狗/酷我平台文件名往返合法，未知平台被拒", () => {
+    const kg = buildAvatarFileName("kugou", "83926", Buffer.from("kg"));
+    expect(kg).toMatch(/^kugou-83926-[0-9a-f]{16}\.jpg$/);
+    expect(isSafeAvatarFileName(kg)).toBe(true);
+    const kw = buildAvatarFileName("kuwo", "1715", Buffer.from("kw"));
+    expect(kw).toMatch(/^kuwo-1715-[0-9a-f]{16}\.jpg$/);
+    expect(isSafeAvatarFileName(kw)).toBe(true);
+    expect(isSafeAvatarFileName("migu-1-0123456789abcdef.jpg")).toBe(false);
+    expect(isSafeAvatarFileName("kugou-83926-abc.jpg")).toBe(false);
   });
 
   it("同身份同内容产出同一文件名（复用共享），内容变化即换名", () => {

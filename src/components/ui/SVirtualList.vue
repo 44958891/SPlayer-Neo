@@ -21,6 +21,8 @@ export interface SVirtualListProps<T> {
   itemHeight: number;
   /** 定高模式（跳过 DOM 测量，性能更佳） */
   itemFixed?: boolean;
+  /** 不定高模式下每项的精确高度，需与 items 等长；提供后跳过 DOM 测量，长度不符时回退测量 */
+  exactItemHeights?: number[];
   /** 容器高度，支持 CSS 值 */
   height?: number | string;
   /** 顶部内边距（px） */
@@ -73,13 +75,31 @@ const viewportHeight = computed(() => scrollViewportHeight.value || 0);
 const itemHeights = shallowRef<number[]>([]);
 const itemTops = shallowRef<number[]>([]);
 
-/** 初始化高度数组，复用已测量的值 */
+/** 外部精确高度是否生效（长度必须与 items 等长，否则回退既有测量） */
+const exactHeightsActive = computed(
+  () =>
+    !props.itemFixed &&
+    !!props.exactItemHeights &&
+    props.exactItemHeights.length === props.items.length,
+);
+
+/** 精确高度上一帧是否生效，用于回退时丢弃注入高度 */
+let lastExactActive = false;
+
+/** 初始化高度数组：优先使用外部精确高度，否则复用已测量的值 */
 const initializeHeights = (): void => {
   if (props.itemFixed) return;
   const length = props.items.length;
-  if (itemHeights.value.length !== length) {
-    const old = itemHeights.value;
-    itemHeights.value = Array.from({ length }, (_, idx) => old[idx] || props.itemHeight);
+  if (exactHeightsActive.value) {
+    itemHeights.value = props.exactItemHeights as number[];
+    lastExactActive = true;
+  } else {
+    if (lastExactActive || itemHeights.value.length !== length) {
+      // 回退时丢弃之前注入的精确高度，按行高重建并交回 DOM 测量
+      const old = lastExactActive ? ([] as number[]) : itemHeights.value;
+      itemHeights.value = Array.from({ length }, (_, idx) => old[idx] || props.itemHeight);
+      lastExactActive = false;
+    }
   }
   updateTops();
 };
@@ -186,7 +206,13 @@ const visibleItems = computed(() => {
  */
 const measureItemHeights = (): void => {
   if (suppressMeasure) return;
-  if (props.itemFixed || !itemRefs.value.length || props.items.length === 0) return;
+  if (
+    props.itemFixed ||
+    exactHeightsActive.value ||
+    !itemRefs.value.length ||
+    props.items.length === 0
+  )
+    return;
 
   /** 最早发生高度变化的索引，用于增量重算起点 */
   let firstChanged = Number.POSITIVE_INFINITY;
@@ -328,7 +354,7 @@ const scrollToIndex = (index: number, behavior: ScrollBehavior = "auto"): void =
 const getScrollTop = (): number => scrollTop.value;
 
 watch(
-  () => props.items,
+  () => [props.items, props.exactItemHeights],
   () => {
     initializeHeights();
     calculateVisibleRange(scrollTop.value);
@@ -438,42 +464,56 @@ defineExpose({
       <div v-if="$slots.header" class="shrink-0">
         <slot name="header" />
       </div>
-      <div
-        ref="scrollRef"
-        class="flex-1 min-h-0 overflow-y-auto"
-        :class="[
-          hideScrollbar ? '[&::-webkit-scrollbar]:hidden' : '',
-          cover
-            ? '[&::-webkit-scrollbar-thumb]:bg-cover/25 [&::-webkit-scrollbar-thumb:hover]:bg-cover/45'
-            : '',
-        ]"
-        @scroll="handleScroll"
-      >
+      <!-- 吸顶层需要包裹滚动容器做悬浮定位；无吸顶时 contents 不产生盒子，保持原有 flex 布局 -->
+      <div :class="$slots.sticky ? 'relative flex-1 min-h-0' : 'contents'">
         <div
-          v-show="items.length > 0"
-          :style="{
-            height: `${totalHeight}px`,
-            position: 'relative',
-          }"
+          v-if="$slots.sticky"
+          class="pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden"
         >
-          <div ref="contentRef" class="absolute inset-x-0 top-0">
-            <div
-              v-for="(item, visibleIdx) in visibleItems"
-              :key="getItemKey(item, actualStartIndex + visibleIdx)"
-              ref="itemRefs"
-              :data-index="actualStartIndex + visibleIdx"
-              class="absolute inset-x-0 top-0 contain-[layout_paint]"
-              :style="{ transform: `translateY(${getItemTop(actualStartIndex + visibleIdx)}px)` }"
-            >
-              <slot :item="item" :index="actualStartIndex + visibleIdx" />
+          <slot name="sticky" />
+        </div>
+        <div
+          ref="scrollRef"
+          :class="[
+            $slots.sticky ? 'h-full' : 'flex-1 min-h-0',
+            'overflow-y-auto',
+            hideScrollbar ? '[&::-webkit-scrollbar]:hidden' : '',
+            cover
+              ? '[&::-webkit-scrollbar-thumb]:bg-cover/25 [&::-webkit-scrollbar-thumb:hover]:bg-cover/45'
+              : '',
+          ]"
+          @scroll="handleScroll"
+        >
+          <div
+            v-show="items.length > 0"
+            :style="{
+              height: `${totalHeight}px`,
+              position: 'relative',
+            }"
+          >
+            <div ref="contentRef" class="absolute inset-x-0 top-0">
+              <div
+                v-for="(item, visibleIdx) in visibleItems"
+                :key="getItemKey(item, actualStartIndex + visibleIdx)"
+                ref="itemRefs"
+                :data-index="actualStartIndex + visibleIdx"
+                class="absolute inset-x-0 top-0 contain-[layout_paint]"
+                :style="{ transform: `translateY(${getItemTop(actualStartIndex + visibleIdx)}px)` }"
+              >
+                <slot :item="item" :index="actualStartIndex + visibleIdx" />
+              </div>
             </div>
           </div>
+          <div v-if="$slots.footer && items.length > 0" class="shrink-0">
+            <slot name="footer" />
+          </div>
+          <!-- 底部 spacer -->
+          <div
+            v-if="paddingBottom > 0"
+            class="shrink-0"
+            :style="{ height: `${paddingBottom}px` }"
+          />
         </div>
-        <div v-if="$slots.footer && items.length > 0" class="shrink-0">
-          <slot name="footer" />
-        </div>
-        <!-- 底部 spacer -->
-        <div v-if="paddingBottom > 0" class="shrink-0" :style="{ height: `${paddingBottom}px` }" />
       </div>
     </template>
   </div>

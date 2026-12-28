@@ -1,6 +1,7 @@
 @import "/fonts/font.css";
 @import "./markdown.css";
 @import "./tooltip.css";
+@import "./reduced-motion.css";
 
 * {
   margin: 0;

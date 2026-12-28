@@ -7,13 +7,17 @@ import { songsByIds as getNeteaseSongsByIds } from "@/apis/song/netease";
 import { formatCompact } from "@/utils/format";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
 import { parseMusicLink, type LinkType } from "@/utils/link";
-import type { TrackSource } from "@shared/types/player";
+import { useLocalQuickSearch } from "@/composables/useLocalQuickSearch";
+import { useSearchCommands } from "@/composables/useSearchCommands";
+import { dialog } from "@/composables/useDialog";
+import type { Track, TrackSource } from "@shared/types/player";
 import * as player from "@/core/player";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideUser from "~icons/lucide/user";
 import IconLucideDisc from "~icons/lucide/disc";
 import IconLucideListMusic from "~icons/lucide/list-music";
 import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
+import IconLucideCommand from "~icons/lucide/command";
 
 const { t, locale } = useI18n();
 const router = useRouter();
@@ -26,10 +30,18 @@ const dialogOpen = computed({
   get: () => status.searchOpen,
   set: (value: boolean) => (status.searchOpen = value),
 });
+const close = (): void => {
+  dialogOpen.value = false;
+};
 const searchQuery = ref("");
 const recognitionOpen = ref(false);
 
 const trimmedQuery = computed(() => searchQuery.value.trim());
+
+/** 以「/」开头进入命令模式 */
+const isCommand = computed(() => trimmedQuery.value.startsWith("/"));
+const commandKeyword = computed(() => trimmedQuery.value.slice(1).trim().toLowerCase());
+const { sections: commandSections } = useSearchCommands(commandKeyword, isCommand, close);
 
 /** 音乐链接检测 */
 const parsedLink = computed(() => parseMusicLink(trimmedQuery.value));
@@ -50,9 +62,19 @@ const loadHot = async (): Promise<void> => {
 const EMPTY_SUGGEST: SuggestData = { songs: [], albums: [], artists: [], playlists: [] };
 const suggest = ref<SuggestData>({ ...EMPTY_SUGGEST });
 
-const loadSuggest = useDebounceFn(async (keyword: string) => {
+/** 本地曲库分组搜索（歌曲 / 专辑 / 歌手），弹窗关闭时停止后台请求；命令模式下不打本地库 */
+const localKeyword = computed(() => (isCommand.value ? "" : trimmedQuery.value));
+const { localResult } = useLocalQuickSearch(localKeyword, dialogOpen);
+
+/** 建议请求代次，每次输入变化递增，响应须与当前代次一致才落地 */
+let suggestEpoch = 0;
+
+const loadSuggest = useDebounceFn(async (keyword: string, requestEpoch: number) => {
   try {
-    suggest.value = await getSearchSuggest(keyword);
+    const next = await getSearchSuggest(keyword);
+    // 代次已推进则丢弃过期响应
+    if (requestEpoch !== suggestEpoch) return;
+    suggest.value = next;
   } catch (err) {
     console.warn("[NavSearch] suggest failed:", err);
   }
@@ -60,39 +82,119 @@ const loadSuggest = useDebounceFn(async (keyword: string) => {
 
 type SuggestKind = "song" | "artist" | "album" | "playlist";
 
+/** 建议条目：本地条目与在线建议统一为可执行动作 */
+interface SearchEntry {
+  id: string;
+  name: string;
+  subtitle?: string;
+  /** 是否为本地曲库结果 */
+  local?: boolean;
+  action: () => void;
+}
+
 /**
- * 建议分类配置
+ * 记录搜索历史并关闭弹窗后执行本地动作
+ * @param run - 要执行的动作
+ */
+const pickLocal = (run: () => void): void => {
+  if (trimmedQuery.value) data.addSearchHistory(trimmedQuery.value);
+  dialogOpen.value = false;
+  run();
+};
+
+/**
+ * 播放本地曲目
+ * @param track - 本地曲目
+ */
+const onPickLocalTrack = (track: Track): void =>
+  pickLocal(() =>
+    player.playNow(track).catch((err) => console.warn("[NavSearch] play track failed:", err)),
+  );
+
+/**
+ * 跳转本地歌手页
+ * @param name - 歌手名
+ */
+const onPickLocalArtist = (name: string): void => pickLocal(() => navigateToArtist(name));
+
+/**
+ * 跳转本地专辑页
+ * @param name - 专辑名
+ */
+const onPickLocalAlbum = (name: string): void => pickLocal(() => navigateToAlbum(name));
+
+/**
+ * 建议分类配置，同类下本地曲库结果在前、在线建议在后
  */
 const suggestSections = computed(() => {
-  const data = suggest.value;
+  const suggestData = suggest.value;
+  const local = localResult.value;
+  const onlineEntry = (kind: SuggestKind, entry: SuggestSimpleItem): SearchEntry => ({
+    id: `${kind}-${entry.id}`,
+    name: entry.name,
+    subtitle: entry.subtitle,
+    action: () => onPickSuggest(kind, entry.id, entry.name),
+  });
   return [
     {
       kind: "song" as SuggestKind,
       icon: IconLucideMusic,
       label: t("search.tabs.songs"),
-      items: data.songs.map<SuggestSimpleItem>((song) => ({
-        id: song.id,
-        name: song.name,
-        subtitle: [song.artist, song.album].filter(Boolean).join(" · ") || undefined,
-      })),
+      items: [
+        ...local.tracks.map<SearchEntry>((track) => ({
+          id: `local-song-${track.id}`,
+          name: track.title,
+          subtitle:
+            [track.artists.map((artist) => artist.name).join(" / "), track.album?.name]
+              .filter(Boolean)
+              .join(" · ") || undefined,
+          local: true,
+          action: () => onPickLocalTrack(track),
+        })),
+        ...suggestData.songs.map((song) =>
+          onlineEntry("song", {
+            id: song.id,
+            name: song.name,
+            subtitle: [song.artist, song.album].filter(Boolean).join(" · ") || undefined,
+          }),
+        ),
+      ],
     },
     {
       kind: "artist" as SuggestKind,
       icon: IconLucideUser,
       label: t("search.tabs.artists"),
-      items: data.artists,
+      items: [
+        ...local.artists.map<SearchEntry>((artist) => ({
+          id: `local-artist-${artist.name}`,
+          name: artist.name,
+          subtitle: t("search.localTrackCount", { count: artist.trackCount }),
+          local: true,
+          action: () => onPickLocalArtist(artist.name),
+        })),
+        ...suggestData.artists.map((entry) => onlineEntry("artist", entry)),
+      ],
     },
     {
       kind: "album" as SuggestKind,
       icon: IconLucideDisc,
       label: t("search.tabs.albums"),
-      items: data.albums,
+      items: [
+        ...local.albums.map<SearchEntry>((album) => ({
+          id: `local-album-${album.name}`,
+          name: album.name,
+          subtitle: album.artist || undefined,
+          local: true,
+          action: () => onPickLocalAlbum(album.name),
+        })),
+        ...suggestData.albums.map((entry) => onlineEntry("album", entry)),
+      ],
     },
     {
       kind: "playlist" as SuggestKind,
       icon: IconLucideListMusic,
       label: t("search.tabs.playlists"),
-      items: data.playlists,
+      items: suggestData.playlists.map((entry) => onlineEntry("playlist", entry)),
     },
   ].filter((sec) => sec.items.length > 0);
 });
@@ -117,7 +219,23 @@ const submit = (raw: string): void => {
 const onSubmit = (): void => submit(trimmedQuery.value);
 const onPickKeyword = (keyword: string): void => submit(keyword);
 const onRemoveHistory = (keyword: string): void => data.removeSearchHistory(keyword);
-const onClearHistory = (): void => data.clearSearchHistory();
+
+/** 二次确认后清空搜索历史 */
+const onClearHistory = async (): Promise<void> => {
+  const ok = await dialog.confirm({
+    title: t("nav.searchSection.history"),
+    content: t("nav.searchHistoryClearConfirm"),
+    type: "warning",
+  });
+  if (ok) data.clearSearchHistory();
+};
+
+/** 底部按键提示 */
+const footerHints = computed(() => [
+  { keys: "↑↓", label: t("nav.searchFooter.select") },
+  { keys: "↵", label: t("nav.searchFooter.run") },
+  ...(isCommand.value ? [] : [{ keys: "/", label: t("nav.searchFooter.command") }]),
+]);
 
 /**
  * 建议点击
@@ -183,6 +301,14 @@ const activeIndex = ref(-1);
 /** 键盘上下导航 */
 const keyboardItems = computed(() => {
   const items: Array<{ id: string; action: () => void }> = [];
+  if (isCommand.value) {
+    for (const sec of commandSections.value) {
+      for (const entry of sec.items) {
+        items.push({ id: entry.id, action: entry.action });
+      }
+    }
+    return items;
+  }
   if (trimmedQuery.value) {
     if (parsedLink.value) {
       items.push({ id: "parsed-link", action: onPickLink });
@@ -192,7 +318,7 @@ const keyboardItems = computed(() => {
       for (const entry of sec.items) {
         items.push({
           id: `${sec.kind}-${entry.id}`,
-          action: () => onPickSuggest(sec.kind, entry.id, entry.name),
+          action: entry.action,
         });
       }
     }
@@ -229,7 +355,13 @@ const scrollToActive = async () => {
 };
 
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === "ArrowDown") {
+  if (e.key === "Escape") {
+    if (!isCommand.value || e.isComposing) return;
+    // 阻止弹窗关闭，只退出命令模式；输入框按 Esc 会失焦，需要重新聚焦
+    e.preventDefault();
+    searchQuery.value = "";
+    (e.target as HTMLElement).focus();
+  } else if (e.key === "ArrowDown") {
     e.preventDefault();
     if (keyboardItems.value.length === 0) return;
     activeIndex.value = (activeIndex.value + 1) % keyboardItems.value.length;
@@ -245,6 +377,9 @@ const onKeydown = (e: KeyboardEvent) => {
     e.preventDefault();
     if (activeIndex.value >= 0 && activeIndex.value < keyboardItems.value.length) {
       keyboardItems.value[activeIndex.value].action();
+    } else if (isCommand.value) {
+      // 命令模式未选中时执行第一项，无结果则不响应
+      keyboardItems.value[0]?.action();
     } else {
       onSubmit();
     }
@@ -258,12 +393,14 @@ const onMouseMove = () => {
 };
 
 watch(trimmedQuery, (kw, prev) => {
-  // 输入变化即清空建议
+  // 输入变化即清空建议并推进代次
+  suggestEpoch++;
   suggest.value = { ...EMPTY_SUGGEST };
-  if (kw) {
+  // 命令模式不发在线建议
+  if (kw && !isCommand.value) {
     // 进入搜索建议
     if (!prev) bodyHeight.value = 0;
-    loadSuggest(kw);
+    loadSuggest(kw, suggestEpoch);
   }
 });
 
@@ -325,7 +462,7 @@ onMounted(() => {
       <div class="px-4 pt-4 pb-3">
         <NavSearchInput
           v-model="searchQuery"
-          :placeholder="t('nav.searchPlaceholder')"
+          :placeholder="t('nav.searchCommandHint')"
           @keydown="onKeydown"
           @search="submit"
         />
@@ -336,7 +473,52 @@ onMounted(() => {
           class="max-h-[65vh] overflow-y-auto px-4 pb-4 flex flex-col gap-4"
           @mousemove="onMouseMove"
         >
-          <template v-if="trimmedQuery">
+          <!-- 命令模式 -->
+          <template v-if="isCommand">
+            <div v-for="sec in commandSections" :key="sec.kind" class="flex flex-col gap-1.5">
+              <div class="px-2 flex items-center gap-1.5 text-sm font-medium text-primary">
+                <component :is="sec.icon" class="size-4" />
+                <span>{{ sec.label }}</span>
+              </div>
+              <div
+                v-for="entry in sec.items"
+                :key="entry.id"
+                class="min-w-0 flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-on-surface/5 transition-colors duration-200"
+                :class="{ 'bg-on-surface/5': isActive(entry.id) }"
+                :data-search-id="entry.id"
+                @click="entry.action()"
+              >
+                <component
+                  :is="entry.icon"
+                  v-if="entry.icon"
+                  class="size-4 shrink-0 text-on-surface-variant"
+                />
+                <div class="flex-1 min-w-0 flex flex-col leading-tight">
+                  <span class="truncate text-sm text-on-surface">{{ entry.label }}</span>
+                  <span v-if="entry.subtitle" class="truncate text-xs text-on-surface-variant">
+                    {{ entry.subtitle }}
+                  </span>
+                </div>
+                <span
+                  v-if="entry.shortcut"
+                  class="shrink-0 px-1.5 py-0.5 rounded text-xs leading-none text-on-surface-variant bg-on-surface/5"
+                >
+                  {{ entry.shortcut }}
+                </span>
+              </div>
+            </div>
+            <!-- 命令空态 -->
+            <div
+              v-if="commandSections.length === 0"
+              class="py-10 flex flex-col items-center justify-center gap-2 text-on-surface-variant/40"
+            >
+              <IconLucideCommand class="size-8" />
+              <span class="text-xs">
+                {{ commandKeyword ? t("common.noData") : t("nav.searchCommandTip") }}
+              </span>
+            </div>
+          </template>
+          <template v-else-if="trimmedQuery">
             <!-- 快捷跳转 -->
             <div class="flex flex-col gap-1.5">
               <div class="px-2 flex items-center gap-1.5 text-sm font-medium text-primary">
@@ -381,7 +563,7 @@ onMounted(() => {
                 class="min-w-0 flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-on-surface/5 transition-colors duration-200"
                 :class="{ 'bg-on-surface/5': isActive(`${sec.kind}-${entry.id}`) }"
                 :data-search-id="`${sec.kind}-${entry.id}`"
-                @click="onPickSuggest(sec.kind, entry.id, entry.name)"
+                @click="entry.action()"
               >
                 <div class="flex-1 min-w-0 flex flex-col leading-tight">
                   <span class="truncate text-sm text-on-surface">{{ entry.name }}</span>
@@ -389,6 +571,12 @@ onMounted(() => {
                     {{ entry.subtitle }}
                   </span>
                 </div>
+                <span
+                  v-if="entry.local"
+                  class="shrink-0 px-1.5 py-0.5 rounded text-xs leading-none text-primary bg-primary/10"
+                >
+                  {{ t("search.localBadge") }}
+                </span>
               </div>
             </div>
           </template>
@@ -465,6 +653,14 @@ onMounted(() => {
               </div>
             </div>
           </template>
+        </div>
+      </div>
+      <!-- 底部按键提示 -->
+      <SDivider />
+      <div class="px-4 py-2.5 flex items-center gap-4 text-xs text-on-surface-variant">
+        <div v-for="hint in footerHints" :key="hint.keys" class="flex items-center gap-1.5">
+          <STag size="tiny" type="default">{{ hint.keys }}</STag>
+          <span>{{ hint.label }}</span>
         </div>
       </div>
     </div>

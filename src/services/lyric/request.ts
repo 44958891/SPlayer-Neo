@@ -15,10 +15,10 @@ export const requestPlatformLyric = async (
   const byId = track.source === platform;
   // QM lyric 接口要数字 songID
   const lookupId = platform === "qqmusic" ? (track.extId ?? track.id) : track.id;
-  // 咪咕没有按 id 取歌词的接口（歌词靠搜索结果里的 lyricUrl），只能走 query
+  // 咪咕的自动路径仍走 query（track.id 不是 lyricUrl）；手动匹配的 lyricUrl id 直接走 matchById
   const resp =
     byId && platform !== "migu"
-      ? await window.api.lyrics.matchById(platform, lookupId)
+      ? await window.api.lyrics.matchById(platform, lookupId, track)
       : await window.api.lyrics.matchByQuery(platform, track);
   return resp.ok && resp.data ? resp.data : null;
 };
@@ -49,3 +49,10 @@ export const requestStreamingLyric = async (track: Track): Promise<string | null
  */
 export const requestTTMLOverlay = (track: Track, platform: "netease" | "qqmusic") =>
   window.api.lyrics.fetchTTMLOverlay(track, platform);
+
+/**
+ * 按歌曲元数据搜索 TTML 歌词
+ * @param track - 歌曲信息
+ * @returns IPC 请求结果
+ */
+export const requestTTMLSearch = (track: Track) => window.api.lyrics.searchTTML(track);

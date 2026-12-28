@@ -78,6 +78,35 @@ const firEvidence = {
 };
 
 describe("歌手头像 provider", () => {
+  it("精选集专辑不同但歌名和时长吻合时仍能确认歌手", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: async (name) =>
+        name === "search"
+          ? ncSearchBody([ncRow("11363", "动力火车")])
+          : ncDetail({ name: "动力火车" }, [ncSong("当", "就是红 光辉全记录", 293000)]),
+      qq: async () => qqEmpty,
+    };
+    const result = await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+      name: "动力火车",
+      representativeTracks: [{ name: "当", album: "有一份伤心", duration: 293826 }],
+    });
+    expect(result.resolved?.id).toBe("11363");
+  });
+
+  it("专辑不同且时长无法核对时不凭同名歌曲确认歌手", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: async (name) =>
+        name === "search"
+          ? ncSearchBody([ncRow("11363", "动力火车")])
+          : ncDetail({ name: "动力火车" }, [ncSong("当", "其他专辑", 0)]),
+      qq: async () => qqEmpty,
+    };
+    const result = await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+      name: "动力火车",
+      representativeTracks: [{ name: "当", album: "有一份伤心", duration: 293826 }],
+    });
+    expect(result.resolved).toBeUndefined();
+  });
   it("同名候选不盲取第一名：按代表歌曲认出真 By2，2by2 不入选", async () => {
     const apis: ArtistAvatarApis = {
       netease: async (name, params) => {
@@ -498,5 +527,225 @@ describe("歌手头像 provider", () => {
     expect(empty.candidates).toEqual([]);
     expect(netease).not.toHaveBeenCalled();
     expect(qq).not.toHaveBeenCalled();
+  });
+
+  // ---- 酷狗 / 酷我 四源行为 ----
+
+  /** 构造酷狗 search(type=9) 响应 */
+  const kgBody = (artists: unknown[]) => ({
+    code: 200,
+    total: artists.length,
+    artists: (artists as Array<Record<string, unknown>>).map((a) => ({
+      id: a.id,
+      name: a.name,
+      cover: a.cover ?? `https://singerimg.kugou.com/uploadpic/softhead/300/${a.id ?? "x"}.jpg`,
+      albumCount: a.albumCount ?? 1,
+    })),
+  });
+
+  /** 构造酷狗 artist 详情响应 */
+  const kgDetail = (artist: Record<string, unknown>, songs: unknown[], albums: string[] = []) => ({
+    code: 200,
+    artist: { id: "83926", name: "x", avatar: "", ...artist },
+    songs,
+    albums: albums.map((name) => ({ id: `al_${name}`, name })),
+  });
+
+  const kgSong = (name: string, album: string, duration: number) => ({ name, album, duration });
+
+  /** 构造酷我 search(type=9) 响应 */
+  const kwBody = (artists: unknown[]) => ({
+    code: 200,
+    total: artists.length,
+    artists: (artists as Array<Record<string, unknown>>).map((a) => ({
+      id: a.id,
+      name: a.name,
+      cover: a.cover ?? `https://img3.kuwo.cn/star/starheads/240/s4s/${a.id ?? "x"}.jpg`,
+      albumCount: a.albumCount ?? 1,
+    })),
+  });
+
+  /** 构造酷我歌曲搜索响应（artists 为适配层拆分后的多人列表） */
+  const kwSongs = (
+    songs: Array<{ name: string; artists: string[]; album: string; duration: number }>,
+  ) => ({
+    code: 200,
+    total: songs.length,
+    songs: songs.map((s) => ({
+      id: "1",
+      name: s.name,
+      artist: s.artists.join("&"),
+      artists: s.artists.map((name) => ({ id: name, name })),
+      album: s.album,
+      duration: s.duration,
+    })),
+  });
+
+  it("网易/QQ 都不可用时酷狗兜底胜出：480px 官方头像与代表曲证据", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: vi.fn(async () => {
+        throw new Error("offline");
+      }),
+      qq: vi.fn(async () => ({ code: 502 })),
+      kugou: async (name, params) => {
+        if (name === "search" && params.type === 9)
+          return kgBody([{ id: "83926", name: "BY2", albumCount: 71 }]);
+        return kgDetail(
+          {
+            id: "83926",
+            name: "BY2",
+            avatar: "https://singerimg.kugou.com/uploadpic/softhead/300/20240507/a.jpg",
+          },
+          [kgSong("我知道", "Twins", 250070), kgSong("爱丫爱丫", "16未成年", 234024)],
+          ["Twins", "16未成年"],
+        );
+      },
+    };
+    const result = await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+      name: "BY2",
+      ...by2Evidence,
+    });
+    expect(result.resolved?.platform).toBe("kugou");
+    expect(result.resolved?.id).toBe("83926");
+    expect(result.resolved?.avatar).toContain("/480/");
+    expect(result.ambiguous).toBe(false);
+  });
+
+  it("酷我凭歌手名单全等归属核对证据；同名不同歌手的曲目不误归", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: vi.fn(async () => ncSearchBody([])),
+      qq: vi.fn(async () => qqEmpty),
+      kuwo: async (name, params) => {
+        if (name === "search" && params.type === 9)
+          return kwBody([{ id: "1715", name: "BY2", albumCount: 69 }]);
+        if (params.type === 0)
+          return kwSongs([
+            // 归属 BY2 的代表曲目：命中
+            { name: "我知道", artists: ["BY2"], album: "Twins", duration: 245952 },
+            // 多人合唱含 BY2：也算其证据
+            { name: "有点甜", artists: ["汪苏泷", "BY2"], album: "万有引力", duration: 235000 },
+            // 名字不同的歌曲不得归到 BY2（子串误归防护）
+            { name: "别的歌", artists: ["2by2"], album: "别的专辑", duration: 245952 },
+          ]);
+        return { code: 400 };
+      },
+    };
+    const result = await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+      name: "BY2",
+      ...by2Evidence,
+    });
+    expect(result.resolved?.platform).toBe("kuwo");
+    expect(result.resolved?.id).toBe("1715");
+    expect(result.resolved?.avatar).toContain("/500/");
+  });
+
+  it("酷我曲目无归属（歌手名不匹配）时不凭搜索名确认，保持歧义", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: vi.fn(async () => ncSearchBody([])),
+      qq: vi.fn(async () => qqEmpty),
+      kuwo: async (name, params) => {
+        if (name === "search" && params.type === 9)
+          return kwBody([{ id: "1715", name: "BY2", albumCount: 69 }]);
+        if (params.type === 0)
+          return kwSongs([
+            { name: "我知道", artists: ["汪苏泷"], album: "Twins", duration: 245952 },
+          ]);
+        return { code: 400 };
+      },
+    };
+    const result = await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+      name: "BY2",
+      ...by2Evidence,
+    });
+    expect(result.resolved).toBeUndefined();
+    expect(result.ambiguous).toBe(true);
+  });
+
+  it("四源真实为空时歧义而非网络错误", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: vi.fn(async () => ncSearchBody([])),
+      qq: vi.fn(async () => qqEmpty),
+      kugou: vi.fn(async () => ({ code: 200, artists: [] })),
+      kuwo: vi.fn(async () => ({ code: 200, artists: [] })),
+    };
+    const result = await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+      name: "不存在歌手",
+    });
+    expect(result.ambiguous).toBe(true);
+    expect(result.candidates).toEqual([]);
+  });
+
+  it("四源全部失败时抛聚合网络错误并保留逐源诊断", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: vi.fn(async () => {
+        throw new Error("nc offline");
+      }),
+      qq: vi.fn(async () => ({ code: 403 })),
+      kugou: vi.fn(async () => {
+        throw new Error("kg offline");
+      }),
+      kuwo: vi.fn(async () => ({ code: 302 })),
+    };
+    let thrown: ArtistAvatarNetworkError | null = null;
+    try {
+      await createArtistAvatarProviders(apis).searchArtistAvatarCandidates({
+        name: "BY2",
+        ...by2Evidence,
+      });
+    } catch (error) {
+      thrown = error as ArtistAvatarNetworkError;
+    }
+    expect(thrown).toBeInstanceOf(ArtistAvatarNetworkError);
+    expect(thrown?.message.startsWith("artist avatar sources unavailable [")).toBe(true);
+    // 逐源诊断保留在聚合消息里
+    expect(thrown?.message).toContain("netease");
+    expect(thrown?.message).toContain("qqmusic");
+    expect(thrown?.message).toContain("kugou");
+    expect(thrown?.message).toContain("kuwo");
+    expect(thrown?.source).toBe("aggregate");
+  });
+
+  it("known 酷狗直取读详情并升级 480px；酷我凭名字回查 id 取图，无提示返回 null", async () => {
+    const apis: ArtistAvatarApis = {
+      netease: vi.fn(),
+      qq: vi.fn(),
+      kugou: vi.fn(async () =>
+        kgDetail(
+          {
+            id: "83926",
+            name: "BY2",
+            avatar: "http://singerimg.kugou.com/uploadpic/softhead/{size}/a.jpg",
+          },
+          [],
+        ),
+      ),
+      kuwo: vi.fn(async (_name: string, params: Record<string, unknown>) =>
+        params.type === 9
+          ? kwBody([
+              { id: "1715", name: "BY2", cover: "https://img3.kuwo.cn/star/starheads/240/s.jpg" },
+              {
+                id: "9999",
+                name: "汪苏泷",
+                cover: "https://img3.kuwo.cn/star/starheads/240/t.jpg",
+              },
+            ])
+          : { code: 400 },
+      ),
+    };
+    const providers = createArtistAvatarProviders(apis);
+    const kg = await providers.resolvePreferredAvatar({ platform: "kugou", id: "83926" });
+    expect(kg?.name).toBe("BY2");
+    expect(kg?.avatar).toBe("https://singerimg.kugou.com/uploadpic/softhead/480/a.jpg");
+    const kw = await providers.resolvePreferredAvatar(
+      { platform: "kuwo", id: "1715" },
+      { name: "BY2" },
+    );
+    expect(kw?.id).toBe("1715");
+    expect(kw?.avatar).toBe("https://img3.kuwo.cn/star/starheads/500/s.jpg");
+    // 回查命中的是别的 id → null；无名字提示 → 直接 null
+    expect(
+      await providers.resolvePreferredAvatar({ platform: "kuwo", id: "42" }, { name: "BY2" }),
+    ).toBeNull();
+    expect(await providers.resolvePreferredAvatar({ platform: "kuwo", id: "1715" })).toBeNull();
   });
 });

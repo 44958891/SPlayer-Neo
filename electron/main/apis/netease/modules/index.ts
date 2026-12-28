@@ -30,6 +30,7 @@ import cloud_upload_info from "./cloud_upload_info";
 import cloud_pub from "./cloud_pub";
 import cloud_upload_check_v2 from "./cloud_upload_check_v2";
 import cloud_song_import from "./cloud_song_import";
+import cloud_match from "./cloud_match";
 import user_detail from "./user_detail";
 import user_detail_new from "./user_detail_new";
 import user_followeds from "./user_followeds";
@@ -66,6 +67,7 @@ import song_url from "./song_url";
 import song_download_url from "./song_download_url";
 import song_simi_get from "./song_simi_get";
 import song_wiki_info from "./song_wiki_info";
+import song_dynamic_cover from "./song_dynamic_cover";
 import playmode_intelligence from "./playmode_intelligence";
 import personal_fm from "./personal_fm";
 import fm_trash from "./fm_trash";
@@ -132,6 +134,7 @@ export const modules: Record<string, NeteaseModule> = {
   cloud_pub,
   cloud_upload_check_v2,
   cloud_song_import,
+  cloud_match,
   user_detail,
   user_detail_new,
   user_followeds,
@@ -165,6 +168,7 @@ export const modules: Record<string, NeteaseModule> = {
   song_download_url,
   song_simi_get,
   song_wiki_info,
+  song_dynamic_cover,
   playmode_intelligence,
   personal_fm,
   personal_fm_mode: personal_fm,

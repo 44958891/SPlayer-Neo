@@ -211,10 +211,20 @@
     "searchPlaceholder": "搜索歌曲、歌手或专辑",
     "searchEmpty": "输入关键词开始搜索",
     "searchGoto": "搜索「{keyword}」",
+    "searchCommandHint": "搜索歌曲，或输入 / 进入命令模式",
+    "searchCommandTip": "输入关键词，跳转设置项、页面或执行常用操作",
     "searchSection": {
       "quick": "快捷",
       "history": "搜索历史",
-      "hot": "热搜榜"
+      "hot": "热搜榜",
+      "pages": "页面",
+      "actions": "操作"
+    },
+    "searchHistoryClearConfirm": "确认清空全部搜索历史吗？",
+    "searchFooter": {
+      "select": "选择",
+      "run": "执行",
+      "command": "命令"
     },
     "searchMenu": {
       "copy": "复制",
@@ -260,7 +270,8 @@
     "error": {
       "unsupported": "当前平台不支持本机采集",
       "no-device": "未找到可用的音频设备",
-      "permission-denied": "缺少麦克风权限，请在系统设置中授权",
+      "permission-denied": "请在系统设置中允许 SPlayer 录制{source}",
+      "silent-system-mac": "未采集到系统声音。请确认其他应用正在播放，并在系统设置的「隐私与安全性」中允许 SPlayer 录制系统音频",
       "capture-failed": "音频采集失败",
       "silent-input": "没有采集到声音，请检查音频输出",
       "network": "匹配服务不可用，请稍后重试",
@@ -434,7 +445,9 @@
       "albums": "专辑",
       "artists": "歌手",
       "playlists": "歌单"
-    }
+    },
+    "localBadge": "本地",
+    "localTrackCount": "{count} 首曲目"
   },
   "streaming": {
     "hint": "连接到媒体源",
@@ -497,6 +510,7 @@
     "prev": "上一首",
     "next": "下一首",
     "transitioning": "过渡",
+    "automixing": "AutoMix",
     "heartMode": {
       "needLogin": "登录后才能使用心动模式",
       "noSeed": "暂无可用的心动种子歌曲",
@@ -535,7 +549,8 @@
       "copy": "复制",
       "copyRaw": "复制原文",
       "exportImage": "导出图片",
-      "saved": "已保存到下载文件夹",
+      "saveDialogTitle": "保存歌词图片",
+      "saved": "已保存到所选位置",
       "fileSuffix": "歌词分享",
       "exportFailed": "导出图片失败",
       "empty": "没有可复制的内容"
@@ -580,7 +595,27 @@
         "filename": "文件名",
         "catalog": "目录"
       }
-    }
+    },
+    "lyricMatch": {
+      "title": "匹配歌词",
+      "searchPlaceholder": "输入歌名或歌手",
+      "search": "搜索",
+      "searchFailed": "搜索失败，请稍后重试",
+      "saveFailed": "保存失败，请稍后重试",
+      "noResults": "没有找到候选",
+      "noLyric": "这首歌没有可用歌词",
+      "previewHint": "点击左侧候选预览歌词",
+      "current": "当前",
+      "tagBest": "最佳匹配",
+      "tagName": "歌名一致",
+      "tagArtist": "歌手一致",
+      "tagDuration": "时长接近",
+      "currentPick": "已手动选择：{name}（{platform}）",
+      "restoreAuto": "恢复自动匹配",
+      "preferenceIgnored": "已手动选择歌词",
+      "apply": "使用此歌词"
+    },
+    "collapse": "收起播放器"
   },
   "songList": {
     "title": "标题",
@@ -590,6 +625,7 @@
     "size": "大小",
     "duration": "时长",
     "noResults": "没有匹配的歌曲",
+    "explicitTagLabel": "Explicit 内容（脏标）",
     "sort": {
       "mode": "排列方式",
       "order": "排序方向",
@@ -837,6 +873,16 @@
     "removeTitle": "删除云盘歌曲",
     "removeConfirmOne": "确认从云盘删除「{title}」？此操作不可撤销",
     "removeConfirm": "确认从云盘删除选中的 {count} 首歌？此操作不可撤销",
+    "match": {
+      "action": "歌曲信息纠错",
+      "source": "原云盘歌曲",
+      "searchPlaceholder": "搜索要匹配的歌曲",
+      "noResult": "没有找到相关歌曲",
+      "current": "当前匹配",
+      "needLogin": "请先登录网易云账号",
+      "success": "歌曲信息纠正成功",
+      "failed": "纠正失败，请重试"
+    },
     "upload": {
       "button": "上传",
       "title": "上传到云盘",
@@ -1045,6 +1091,8 @@
       "candidatesEmpty": "暂无候选，可重新匹配后查看",
       "netease": "网易",
       "qqmusic": "QQ音乐",
+      "kugou": "酷狗",
+      "kuwo": "酷我",
       "tagDone": "已获取",
       "tagMissing": "未找到",
       "tagPending": "匹配中",
@@ -1062,7 +1110,9 @@
       "toastActionFailed": "操作失败，请稍后重试",
       "candidatesError": "候选获取失败",
       "candidatesRetry": "重试",
-      "chooseCandidate": "使用 {platform} 的 {name} 头像"
+      "chooseCandidate": "使用 {platform} 的 {name} 头像",
+      "tagNetwork": "请求失败，稍后重试",
+      "tagInvalid": "头像内容无效"
     }
   },
   "settings": {
@@ -1100,7 +1150,7 @@
       "audioSource": "播放音源",
       "scrobble": "听歌打卡",
       "lyricContent": "歌词内容",
-      "lyricTTML": "TTML 歌词",
+      "lyricExtensions": "歌词扩展",
       "lyricExclude": "歌词排除",
       "lyricGeneral": "内容样式",
       "lyricDisplay": "显示效果",
@@ -1115,7 +1165,6 @@
       "layout": "布局",
       "font": "字体",
       "playerBar": "播放栏",
-      "nowPlaying": "播放页",
       "media": "媒体控制",
       "device": "输出设备",
       "hotkeys": "快捷键",
@@ -1140,7 +1189,10 @@
       "backupReset": "备份与重置",
       "debug": "调试",
       "preset": "强迫症配置",
-      "envInfo": "环境信息"
+      "envInfo": "环境信息",
+      "fullPlayer": "播放器",
+      "playerBackground": "播放器背景",
+      "softwareAnimations": "过渡与动画"
     },
     "about": {
       "checkUpdate": "检查更新",
@@ -1188,6 +1240,10 @@
       "label": "隐藏音质标签",
       "description": "歌曲列表中不显示音质标签"
     },
+    "hideExplicitTag": {
+      "label": "隐藏脏标",
+      "description": "不显示 Explicit 脏标"
+    },
     "showSubtitle": {
       "label": "显示副标题",
       "description": "歌曲列表中显示别名等副标题信息"
@@ -1226,10 +1282,25 @@
       "label": "过渡方式",
       "description": "调整歌曲在交替时的播放效果",
       "none": "无过渡",
-      "crossfade": "交叉过渡"
+      "crossfade": "交叉过渡",
+      "automix": "AutoMix 智能混音"
+    },
+    "automixCrossfadeFallback": {
+      "label": "无法混音时交叉过渡",
+      "description": "无法混音时改用交叉过渡"
+    },
+    "automixComponents": {
+      "label": "AutoMix 模型管理",
+      "description": "AutoMix 效果必要的模型，未就绪时，将回退默认效果",
+      "configure": "模型配置",
+      "download": "下载",
+      "ready": "已安装",
+      "unsupported": "暂不支持",
+      "missing": "未安装",
+      "error": "安装失败"
     },
     "transitionPreference": {
-      "label": "交接倾向",
+      "label": "混音交接倾向",
       "description": "调整曲尾交接时机和过渡长度，积极档更早、更长",
       "conservative": "保守",
       "standard": "标准",
@@ -1457,6 +1528,7 @@
     "confirm": {
       "highResourceTitle": "高占用功能",
       "highResourceContent": "开启后可能明显增加内存与 CPU 占用，低配设备上或出现卡顿。确定开启吗？",
+      "transitionHighResourceContent": "播放过渡为高占用功能，请设备性能较高的用户使用\n该功能仍处于测试阶段，部分歌曲的衔接效果目前可能比直接切歌更差\n开启后将同时开启歌曲预载、歌曲缓存和流媒体缓存，会增加内存、CPU、网络流量和磁盘占用。确定开启吗？",
       "restartRequiredTitle": "需要重启应用",
       "restartRequiredContent": "此设置需要重启应用后生效。确定保存并立即重启吗？",
       "testChannelTitle": "切换到测试通道",
@@ -1654,6 +1726,12 @@
       "label": "双行显示",
       "description": "同时显示当前行与下一行"
     },
+    "desktopLyricOrientation": {
+      "label": "排列方向",
+      "description": "切换桌面歌词横排或竖排显示",
+      "horizontal": "横排",
+      "vertical": "竖排"
+    },
     "desktopLyricAlign": {
       "label": "对齐方式",
       "description": "歌词文本的水平对齐",
@@ -1665,10 +1743,6 @@
     "desktopLyricWordByWord": {
       "label": "逐字高亮",
       "description": "按单词进度逐字渲染高亮"
-    },
-    "desktopLyricAutoGenerateWordByWord": {
-      "label": "自动生成逐字效果",
-      "description": "关闭后仅真正的逐字歌词生效"
     },
     "desktopLyricPlayedColor": {
       "label": "已播放颜色",
@@ -1854,8 +1928,8 @@
       "label": "渲染引擎",
       "description": "选择流体背景渲染引擎",
       "mesh": "网格渐变渲染器",
-      "isolation": "isolation 渲染器",
-      "pixi": "PixiJS 渲染器"
+      "isolation": "Isolation 渲染器",
+      "titanium": "Titanium 流沙渲染器"
     },
     "playerBgFlowSpeed": {
       "label": "流动速度",
@@ -1876,12 +1950,6 @@
     "playerBgBeat": {
       "label": "背景跳动",
       "description": "使流体背景随音乐低频节拍产生脉动效果"
-    },
-    "coverLayout": {
-      "label": "封面布局",
-      "description": "全屏播放器封面的呈现方式",
-      "default": "默认",
-      "fullscreen": "全屏封面"
     },
     "coverLyricRatio": {
       "label": "封面/歌词占比",
@@ -2420,16 +2488,22 @@
       "label": "插件管理",
       "description": "导入、启用或卸载扩展脚本"
     },
-    "enableLocalTTMLOverride": {
-      "label": "启用本地 TTML 歌词库",
-      "description": "从指定目录按歌曲元信息匹配 .ttml，命中后优先于在线歌词"
+    "enableLocalLyricOverride": {
+      "label": "启用本地歌词库",
+      "description": "从指定目录按歌曲元信息或文件名中的歌曲 ID 匹配本地歌词，命中后优先于在线歌词"
     },
-    "localLyricRepoDir": {
-      "label": "歌词库目录",
-      "description": "选择一个存放 TTML 歌词的目录，软件会按元信息在其中查找",
-      "choose": "选择目录",
-      "clear": "清除",
-      "unset": "未设置目录"
+    "localLyricRepoDirs": {
+      "label": "本地歌词库目录",
+      "description": "维护歌词库目录列表，支持 TTML、LRC、LyS、ASS、SRT 格式",
+      "hint": "序号靠前的目录优先匹配；文件命名为 歌曲ID.后缀 或 前缀.歌曲ID.后缀（NCM/QQ 数字 ID）",
+      "choose": "添加目录",
+      "clear": "移除",
+      "unset": "未添加目录",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "limit": "最多添加 16 个目录",
+      "duplicate": "该目录已在列表中",
+      "pickFailed": "选择目录失败"
     },
     "fileCacheManager": {
       "label": "缓存管理",
@@ -2438,6 +2512,17 @@
     "dbCacheManager": {
       "label": "数据库管理",
       "description": "查看数据库占用并清理"
+    },
+    "automixModels": {
+      "beat": {
+        "label": "节拍模型（Beat This!）"
+      },
+      "demucs": {
+        "label": "分轨模型（Demucs）"
+      },
+      "runtime": {
+        "label": "分析运行时"
+      }
     },
     "playlistBackup": {
       "label": "歌单备份",
@@ -2479,7 +2564,8 @@
       "songs": "歌曲文件",
       "lyric": "歌词内容缓存",
       "lyricTTML": "TTML 歌词缓存",
-      "lyricMatch": "歌词匹配缓存"
+      "lyricMatch": "歌词匹配缓存",
+      "motionCovers": "动态封面"
     },
     "enableSongCache": {
       "label": "歌曲缓存",
@@ -2620,9 +2706,91 @@
       },
       "refresh": "刷新状态",
       "snapshot": "时长快照"
+    },
+    "motionCover": {
+      "label": "播放页动态封面",
+      "description": "大播放页显示无声动态封面视频；未命中或校验不过时保持静态封面"
+    },
+    "motionCoverPriority": {
+      "label": "动态封面来源优先级",
+      "description": "按顺序尝试已声明支持的来源；未声明支持的来源不展示",
+      "netease": "网易云音乐",
+      "neteaseFirst": "网易云优先",
+      "appleFirst": "Apple Music 优先"
+    },
+    "motionCoverCacheLimit": {
+      "label": "动态封面缓存上限",
+      "description": "超过上限时按最近使用淘汰旧视频"
+    },
+    "playerLayout": {
+      "label": "播放器布局",
+      "description": "全屏播放器的整体布局",
+      "classic": "经典默认",
+      "fullCover": "全屏封面",
+      "fullLyric": "全屏歌词",
+      "apple": "AM 风格"
+    },
+    "playerBgTitaniumPaletteAlgorithm": {
+      "label": "取色算法",
+      "auto": "自动择优（K-Means / 八叉树）",
+      "kmeans": "K-Means",
+      "octtree": "八叉树"
+    },
+    "playerBgTitaniumGrain": {
+      "label": "颗粒强度"
+    },
+    "playerBgTitaniumSparkle": {
+      "label": "闪粉强度"
+    },
+    "playerBgTitaniumSheen": {
+      "label": "金属高光"
+    },
+    "playerBgTitaniumMetalness": {
+      "label": "金属化"
+    },
+    "playerBgTitaniumCrestShiftMs": {
+      "label": "锋线迁移时长",
+      "description": "换封面时锋线迁移的时长（毫秒）"
+    },
+    "playerBgTitaniumDithering": {
+      "label": "抖动",
+      "description": "叠加极弱噪声消除颗粒产生的色带"
+    },
+    "reduceMotion": {
+      "label": "减弱动画",
+      "description": "减少界面动态效果，降低性能消耗"
+    },
+    "seamlessTransition": {
+      "label": "共享元素过渡",
+      "description": "支持两个页面之间的元素无缝过渡"
+    },
+    "barLyricMode": {
+      "label": "播放栏歌词模式",
+      "description": "选择歌词内容与高亮方式，超长歌词随当前句的播放进度滚动",
+      "lyric": "歌词",
+      "translation": "歌词+翻译",
+      "word": "逐字"
+    },
+    "autoGenerateWordByWord": {
+      "label": "自动生成逐字效果",
+      "description": "为非逐字歌词生成逐字效果"
+    },
+    "enableBalancedWrap": {
+      "label": "智能换行",
+      "description": "超长歌词行折成长度相近的几行，优先在标点、空格处断开"
+    },
+    "translationFontSizeFollowMain": {
+      "label": "副行字号跟随主行",
+      "description": "副行字号为主行的一半"
+    },
+    "translationFontSize": {
+      "label": "翻译/音译字号",
+      "description": "关闭跟随主行后生效"
     }
   },
   "collection": {
+    "disc": "CD {disc}",
+    "discUnknown": "未知碟号",
     "totalDuration": "约 {time}",
     "unknownAlbum": "未知专辑",
     "empty": "暂无歌曲",

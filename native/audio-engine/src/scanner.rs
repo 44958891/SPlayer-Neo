@@ -42,6 +42,12 @@ pub struct ScannedTrack {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub track: Option<u16>,
+    /// 碟号，从 1 开始
+    pub disc: Option<u16>,
+    /// 发行年份
+    pub year: Option<u32>,
+    /// 流派/风格
+    pub genre: Option<String>,
     pub duration: f64,
     pub codec: String,
     pub sample_rate: u32,
@@ -142,6 +148,9 @@ pub fn probe_fast(path: &str, cover_cache_dir: Option<&str>) -> Option<ScannedTr
         artist: tags.artist,
         album: tags.album,
         track: tags.track,
+        disc: tags.disc,
+        year: tags.year,
+        genre: tags.genre,
         duration,
         codec,
         sample_rate: stream_info.sample_rate,

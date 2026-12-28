@@ -372,6 +372,7 @@ describe("在线 meta 携带本地命中 localTrack 的主进程采信规则", (
       "standard",
       180,
       10,
+      undefined,
     );
     expect(hit.data.mediaInfo.duration).toBe(120000);
     // 路径不符：不传 CUE 结束边界，交接后展示整曲解码时长
@@ -390,6 +391,7 @@ describe("在线 meta 携带本地命中 localTrack 的主进程采信规则", (
       "standard",
       undefined,
       expect.any(Number),
+      undefined,
     );
     expect(miss.data.mediaInfo.duration).toBe(10000);
   });

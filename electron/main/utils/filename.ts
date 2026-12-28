@@ -173,18 +173,68 @@ export const extFromCodec = (codec: string | undefined | null): string | null =>
   return null;
 };
 
+/** 文件名基名的扩展名对照 KNOWN_EXTS 白名单；只取扩展名，基名与分隔符不进入落盘路径 */
+const dispositionNameExt = (name: string | undefined): string | undefined => {
+  if (!name) return undefined;
+  const base = name.split(/[\\/]/).pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  // dot <= 0：无扩展名，或 ".flac" 这类无基名的隐藏文件名
+  if (dot <= 0) return undefined;
+  const ext = base.slice(dot + 1).toLowerCase();
+  return KNOWN_EXTS.has(`.${ext}`) ? `.${ext}` : undefined;
+};
+
+/** filename*=charset'lang'value，按前两个引号精确拆分；仅支持 UTF-8，非法序列按字面值 */
+const decodeFilenameStar = (raw: string): string | undefined => {
+  const match = raw.match(/^([^']*)'[^']*'(.*)$/);
+  if (!match) return undefined;
+  const charset = match[1].trim().toLowerCase();
+  if (charset !== "utf-8" && charset !== "utf8") return undefined;
+  try {
+    return decodeURIComponent(match[2]);
+  } catch {
+    return match[2];
+  }
+};
+
+/**
+ * 从响应 Content-Disposition 文件名提取白名单内的扩展名（含点）
+ *
+ * 插件音源地址常无路径后缀（302 到 CDN），响应文件名扩展名是候选格式信号之一，
+ * 实际扩展名仍以落盘前探测的编解码器为准。filename* 仅支持 UTF-8；普通 filename
+ * 保留字面值不做百分号解码。未知或恶意值返回 undefined 由调用方回退
+ * @param disposition - 响应头 content-disposition
+ * @returns 白名单内的扩展名（含点）；无法识别时返回 undefined
+ */
+export const extensionFromDisposition = (
+  disposition: string | null | undefined,
+): string | undefined => {
+  if (!disposition) return undefined;
+  const star = disposition.match(/filename\*\s*=\s*([^;]+)/i)?.[1];
+  if (star) {
+    const ext = dispositionNameExt(decodeFilenameStar(star.trim()));
+    if (ext) return ext;
+  }
+  const plain = disposition.match(/filename\s*=\s*("([^"]*)"|[^";]+)/i);
+  const name = (plain?.[2] ?? plain?.[1])?.trim().replace(/^"|"$/g, "");
+  return dispositionNameExt(name);
+};
+
 /**
  * 推断下载文件扩展名（含点）
- * 优先级：已声明格式 → Content-Type → URL 路径后缀 → 兜底 .mp3
- * @param declaredFormat - 已知格式（如 netease 的 flac/mp3）
+ * 优先级：可信 Content-Disposition → 已声明格式 → Content-Type → URL 路径后缀 → 兜底 .mp3
+ * @param declaredFormat - 已声明格式（用户选择音质对应的目标声明）
  * @param contentType - 响应 Content-Type
  * @param url - 音频 URL
+ * @param dispositionExt - extensionFromDisposition 提取的可信扩展名；无则省略
  */
 export const resolveExtension = (
   declaredFormat: string | undefined,
   contentType: string | null,
   url: string,
+  dispositionExt?: string,
 ): string => {
+  if (dispositionExt && KNOWN_EXTS.has(dispositionExt)) return dispositionExt;
   if (declaredFormat) {
     const ext = declaredFormat.startsWith(".") ? declaredFormat : `.${declaredFormat}`;
     if (KNOWN_EXTS.has(ext.toLowerCase())) return ext.toLowerCase();

@@ -13,26 +13,26 @@ pub use format::negotiate_exclusive_format;
 use format::{build_wave_format, resolve_endpoint};
 use pcm::fill_buffer;
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tracing::{debug, info, warn};
-use windows::core::{GUID, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_EVENT, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_IN_USE,
-    AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
+    AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_UNSUPPORTED_FORMAT,
+    AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, IAudioClient,
+    IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
+    WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0, eConsole, eRender,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
-use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
+use windows::core::{GUID, PCWSTR};
 
 use crate::decoder::transition_source::TransitionSource as DecoderSource;
 
@@ -46,7 +46,7 @@ pub struct ExclusiveFormat {
     pub sample_rate: u32,
     /// 声道数
     pub channels: u16,
-    /// 容器位深（16 / 32）
+    /// 容器位深（16 / 24 / 32）
     pub container_bits: u16,
     /// 有效位深（16 / 24 / 32）
     pub valid_bits: u16,
@@ -329,11 +329,12 @@ fn prefill_buffer(
 ) -> Result<()> {
     unsafe {
         let ptr = render.GetBuffer(buffer_frames).context("启动预填充失败")?;
-        let gain = f32::from_bits(volume.load(Ordering::Relaxed));
+        let target = f32::from_bits(volume.load(Ordering::Relaxed));
+        let mut gain: Option<f32> = None;
         let silent = stopped.load(Ordering::Acquire) || paused.load(Ordering::Acquire);
         let block_align = usize::from(format.channels * format.container_bits / 8);
         let byte_buffer = std::slice::from_raw_parts_mut(ptr, buffer_frames as usize * block_align);
-        fill_buffer(byte_buffer, source, gain, silent, format);
+        fill_buffer(byte_buffer, source, &mut gain, target, silent, format);
         render
             .ReleaseBuffer(buffer_frames, 0)
             .context("启动预填充提交失败")
@@ -391,6 +392,7 @@ fn render_loop(
     let mut last_wake = Instant::now();
     let mut late_wakes = 0u64;
     let mut longest_gap = Duration::ZERO;
+    let mut gain: Option<f32> = None;
 
     loop {
         let wait = unsafe { WaitForMultipleObjects(&wait_handles, false, INFINITE) };
@@ -423,12 +425,12 @@ fn render_loop(
             }
         };
 
-        let gain = f32::from_bits(volume.load(Ordering::Relaxed));
+        let target = f32::from_bits(volume.load(Ordering::Relaxed));
         let silent = stopped.load(Ordering::Acquire) || paused.load(Ordering::Acquire);
         let byte_buffer = unsafe {
             std::slice::from_raw_parts_mut(buffer_ptr, buffer_frames as usize * block_align)
         };
-        fill_buffer(byte_buffer, &mut source, gain, silent, &format);
+        fill_buffer(byte_buffer, &mut source, &mut gain, target, silent, &format);
 
         if let Err(error) = unsafe { render.ReleaseBuffer(buffer_frames, 0) } {
             warn!(error = %error, "独占模式提交渲染缓冲失败");

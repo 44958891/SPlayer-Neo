@@ -1,5 +1,5 @@
 /**
- * 初始化建表语句（schema 13 形态）
+ * 初始化建表语句（schema 14 形态）
  *
  * 在 migrate 之前执行，全部 IF NOT EXISTS：旧库保留旧形态表进入迁移，fresh 库直接落当前形态。
  * 注意这里不含 mv_favorites 的索引——旧 11 库的该表尚无 source 列，
@@ -17,8 +17,10 @@ export const SCHEMA_SQL = `
       cue_end_ms INTEGER,
       title TEXT NOT NULL,
       track INTEGER,
+      disc INTEGER,
       artists TEXT NOT NULL DEFAULT '[]',
       album TEXT,
+      genre TEXT,
       duration INTEGER NOT NULL,
       cover TEXT,
       codec TEXT,
@@ -63,6 +65,22 @@ export const SCHEMA_SQL = `
       content TEXT,
       fetched_at INTEGER NOT NULL,
       PRIMARY KEY (platform, id)
+    );
+
+    CREATE TABLE IF NOT EXISTS lyric_manual_match (
+      track_key TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      platform_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      duration INTEGER,
+      picked_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS motion_cover_cache (
+      fingerprint TEXT PRIMARY KEY,
+      video_url TEXT,
+      matched_at INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS song_cache (

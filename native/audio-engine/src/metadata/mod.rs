@@ -11,8 +11,8 @@ mod tag_fields;
 pub use cover::{
     cover_thumb_path, extract_cover_thumbnail, make_thumbnail_jpeg, read_attached_pic,
 };
-pub use editor::{read_tags, write_tags, TagWriteRequest};
-pub use lyrics::{extract_embedded_lyric, find_all_external_lyrics, ExternalLyric};
+pub use editor::{TagWriteRequest, read_tags, write_tags};
+pub use lyrics::{ExternalLyric, extract_embedded_lyric, find_all_external_lyrics};
 
 /// 音频元数据（包含封面路径和歌词）
 #[derive(Clone, Default)]
@@ -22,6 +22,12 @@ pub struct AudioMetadata {
     pub album: Option<String>,
     /// 注释/副标题
     pub comment: Option<String>,
+    /// 碟号，从 1 开始
+    pub disc: Option<u16>,
+    /// 发行年份
+    pub year: Option<u32>,
+    /// 流派/风格
+    pub genre: Option<String>,
     pub duration_secs: f64,
     /// 播放采样率（重采样后，用于音频输出）
     pub sample_rate: u32,
@@ -59,6 +65,9 @@ pub struct Tags {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub track: Option<u16>,
+    pub disc: Option<u16>,
+    pub year: Option<u32>,
+    pub genre: Option<String>,
     pub comment: Option<String>,
 }
 
@@ -79,15 +88,55 @@ pub fn extract_tags(dict: &HashMap<String, String>) -> Tags {
         .or_else(|| dict_get(dict, "album_artist"))
         .map(ToString::to_string);
     let album = dict_get(dict, "album").map(ToString::to_string);
-    let track = dict_get(dict, "track").and_then(|s| s.parse().ok());
+    let track = dict_get(dict, "track")
+        .or_else(|| dict_get(dict, "trkn"))
+        .and_then(parse_number_head);
+    let disc = dict_get(dict, "disc")
+        .or_else(|| dict_get(dict, "disk"))
+        .or_else(|| dict_get(dict, "tpos"))
+        .and_then(parse_number_head);
+    let year = dict_get(dict, "date")
+        .or_else(|| dict_get(dict, "year"))
+        .or_else(|| dict_get(dict, "tdrc"))
+        .and_then(parse_year_head);
+    let genre = dict_get(dict, "genre")
+        .or_else(|| dict_get(dict, "tcon"))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
     let comment = dict_get(dict, "comment").map(ToString::to_string);
     Tags {
         title,
         artist,
         album,
         track,
+        disc,
+        year,
+        genre,
         comment,
     }
+}
+
+/// 解析「序号/总数」形式的编号，只取分隔符前的序号（ffmpeg 会把 trkn/TRCK/TPOS 的 `1/17` 原样输出，直接 parse 会失败）
+fn parse_number_head(raw: &str) -> Option<u16> {
+    raw.split('/')
+        .next()
+        .and_then(|head| head.trim().parse().ok())
+        .filter(|number| *number > 0)
+}
+
+/// 解析年份：只接受纯 4 位年份数字，或 4 位数字后紧跟日期分隔符（如 `2023-06-19`）；其余一律丢弃
+fn parse_year_head(raw: &str) -> Option<u32> {
+    let raw = raw.trim();
+    let head = raw.get(..4)?;
+    if !head.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let rest = raw[4..].trim_start();
+    if !rest.is_empty() && !rest.starts_with(|c: char| c == '-' || c == '/' || c == '.') {
+        return None;
+    }
+    let year = head.parse::<u32>().ok()?;
+    (1000..=9999).contains(&year).then_some(year)
 }
 
 /// 大小写不敏感查找：原 ffmpeg-next 的 Dictionary::get 默认 case-insensitive，

@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => {
       shuffleMode: "off",
       repeatMode: "off",
       fmMode: false,
+      heartMode: false,
       abLoop: { enable: false },
       duration: 10000,
       position: 0,
@@ -103,6 +104,7 @@ vi.mock("@/services/audioSource", () => ({ resolveTrackSource: mocks.resolve }))
 vi.mock("@/services/nextTrackPreloader", () => ({
   invalidateNextTrackPreload: mocks.invalidate,
   consumePreloadedTrack: mocks.consume,
+  peekPreparedTrack: mocks.peek,
   beginPreparedTransition: (_track: Track, expectedId?: string) => {
     const result = mocks.peek();
     if (!result || (expectedId && result.preparedId !== expectedId)) return null;
@@ -1447,5 +1449,65 @@ describe("播放档位校验与降档兜底", () => {
     expect(mocks.status.duration).toBe(240_500);
     expect(mocks.media.track.id).toBe(mocks.track.id);
     expect(mocks.media.track.source).toBe("netease");
+  });
+});
+
+describe("特殊模式下的播放模式同步", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.assign(window, {
+      api: { player: { syncPlayMode: vi.fn() } },
+    });
+  });
+
+  it("私人 FM 下切换随机被拒绝，并回推关闭随机、列表循环", async () => {
+    const { setShuffleMode } = await import("./index");
+    mocks.status.fmMode = true;
+    mocks.status.heartMode = false;
+    mocks.status.shuffleMode = "off";
+    mocks.status.repeatMode = "list";
+
+    setShuffleMode("on");
+
+    expect(mocks.status.shuffleMode).toBe("off");
+    expect(window.api.player.syncPlayMode).toHaveBeenLastCalledWith("list", "off");
+  });
+
+  it("私人 FM 下切换循环被拒绝，并回推真实的列表循环", async () => {
+    const { setRepeatMode } = await import("./index");
+    mocks.status.fmMode = true;
+    mocks.status.heartMode = false;
+    mocks.status.shuffleMode = "off";
+    mocks.status.repeatMode = "list";
+
+    setRepeatMode("one");
+
+    expect(mocks.status.repeatMode).toBe("list");
+    expect(window.api.player.syncPlayMode).toHaveBeenLastCalledWith("list", "off");
+  });
+
+  it("心动模式下开启随机被拒绝，并回推关闭随机", async () => {
+    const { setShuffleMode } = await import("./index");
+    mocks.status.heartMode = true;
+    mocks.status.fmMode = false;
+    mocks.status.shuffleMode = "off";
+    mocks.status.repeatMode = "one";
+
+    setShuffleMode("on");
+
+    expect(mocks.status.shuffleMode).toBe("off");
+    expect(window.api.player.syncPlayMode).toHaveBeenLastCalledWith("one", "off");
+  });
+
+  it("退出特殊模式后，同步的模式恢复为用户的真实设置", async () => {
+    const { setShuffleMode } = await import("./index");
+    mocks.status.fmMode = false;
+    mocks.status.heartMode = false;
+    mocks.status.shuffleMode = "on";
+    mocks.status.repeatMode = "one";
+
+    setShuffleMode("on");
+
+    expect(window.api.player.syncPlayMode).toHaveBeenLastCalledWith("one", "on");
   });
 });

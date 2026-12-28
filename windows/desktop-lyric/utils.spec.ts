@@ -3,7 +3,7 @@ import {
   computeHorizontalScrollOffset,
   computeHorizontalScrollRange,
   measureHorizontalScrollRange,
-} from "./utils";
+} from "@windows/shared/lyricScroll";
 
 describe("桌面歌词横向滚动范围", () => {
   it("左对齐文本从容器左侧滚动到内容末尾", () => {

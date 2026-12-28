@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LyricLine } from "@shared/types/lyrics";
+import type { LyricLine } from "lyric-kit";
 import {
   LyricPlayer as CoreLyricPlayer,
   type LyricLineMouseEvent,
@@ -55,6 +55,8 @@ const props = withDefaults(
 interface Emits {
   /** 点击歌词行进行播放进度跳转 */
   (e: "seek", timeMs: number): void;
+  /** 首次布局完成 */
+  (e: "ready"): void;
 }
 
 const emit = defineEmits<Emits>();
@@ -235,6 +237,7 @@ onMounted(async () => {
   processLyricLanguage(player);
   initialized.value = true;
   contentVisible.value = true;
+  emit("ready");
 });
 
 onUnmounted(() => {
@@ -448,5 +451,10 @@ defineExpose({
     padding-left: var(--lyric-line-padding-x, 1em) !important;
     padding-right: var(--lyric-line-padding-x, 1em) !important;
   }
+}
+
+/* AMLL core 将副行字号硬编码为 max(.5em, 10px)，此处改用应用侧配置 */
+:deep([class*="lyricSubLine"]) {
+  font-size: var(--lp-sub-font-size, max(0.5em, 10px));
 }
 </style>

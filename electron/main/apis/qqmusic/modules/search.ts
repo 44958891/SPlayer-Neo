@@ -3,6 +3,7 @@
  */
 
 import { formatSingerName } from "../core/config";
+import { isExplicitLabel, stripExplicitLabel } from "@shared/utils/explicit";
 import { getQQMusicUin, qmRequest, QMRequestError } from "../core/request";
 import type { QMModule } from "../core/types";
 import { coreLog } from "@main/utils/logger";
@@ -14,6 +15,8 @@ interface MobileSong {
   id?: number;
   mid?: string;
   title?: string;
+  /** 标题中超出原名部分的展示后缀（如 Explicit 版本标记） */
+  title_extra?: string;
   interval?: number;
   singer?: Array<{ id?: number; mid?: string; name?: string }>;
   album?: { mid?: string; name?: string; title?: string; pmid?: string };
@@ -343,10 +346,13 @@ const searchSongs = async (keywords: string, page: number, limit: number) => {
     const albumMid = song.album?.mid ?? "";
     const albumPmid = song.album?.pmid ?? "";
     const pictureMid = albumMid || albumPmid;
+    const rawTitle = song.title ?? "";
+    const explicit = isExplicitLabel(song.title_extra) || isExplicitLabel(rawTitle);
     return {
       id: String(song.id ?? ""),
       mid: song.mid ?? "",
-      name: song.title ?? "",
+      name: explicit ? stripExplicitLabel(rawTitle) : rawTitle,
+      explicit: explicit || undefined,
       artist: formatSingerName(song.singer),
       artists: song.singer ?? [],
       album: song.album?.name || song.album?.title || "",

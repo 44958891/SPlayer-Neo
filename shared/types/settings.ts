@@ -1,6 +1,7 @@
 import type { PluginsConfig, PluginQuality } from "./plugin";
 import type { HotkeyConfig } from "./hotkey";
 import type { DownloadLyricFormat, DownloadFolderScheme } from "./download";
+import type { MotionCoverSourceId } from "./motionCover";
 
 /** 支持的语言代码 */
 export type LocaleCode = "zh-CN" | "en-US";
@@ -99,8 +100,13 @@ export interface MediaSettings {
 /** 桌面歌词对齐方式 */
 export type DesktopLyricAlign = "left" | "center" | "right" | "justify";
 
+/** 桌面歌词排列方向 */
+export type DesktopLyricOrientation = "horizontal" | "vertical";
+
 /** 桌面歌词配置 */
 export interface DesktopLyricSettings {
+  /** 排列方向 */
+  orientation: DesktopLyricOrientation;
   /** 字号 */
   fontSize: number;
   /** 字重 */
@@ -115,8 +121,6 @@ export interface DesktopLyricSettings {
   align: DesktopLyricAlign;
   /** 逐字高亮 */
   wordByWord: boolean;
-  /** 自动生成逐字效果 */
-  autoGenerateWordByWord: boolean;
   /** 已播放颜色 */
   playedColor: string;
   /** 未播放颜色 */
@@ -321,10 +325,10 @@ export interface OnlineLyricSettings {
 
 /** 本地歌词配置 */
 export interface LocalLyricSettings {
-  /** 启用本地 TTML 歌词库：从指定目录按元信息匹配 .ttml，命中优先于在线源 */
-  enableLocalTTMLOverride: boolean;
-  /** 本地 TTML 歌词库目录 */
-  repoDir: string;
+  /** 启用本地歌词库：从指定目录按元信息或文件名中的歌曲 ID 匹配，命中优先于在线源 */
+  enableLocalLyricOverride: boolean;
+  /** 本地歌词库目录列表，靠前的目录优先 */
+  repoDirs: string[];
 }
 
 /** 歌曲缓存配置 */
@@ -343,6 +347,16 @@ export interface CacheSettings {
   dir: string | null;
   /** 歌曲文件级缓存 */
   songCache: SongCacheSettings;
+}
+
+/** 动态封面配置；仅无声视觉视频，后端校验无可播放音轨 */
+export interface MotionCoverSettings {
+  /** 动态封面总开关；关闭或未命中时使用静态封面 */
+  enabled: boolean;
+  /** 来源优先级，仅包含主进程真正支持的来源 */
+  sourcePriority: MotionCoverSourceId[];
+  /** 缓存上限（MB），超限按最近使用淘汰 */
+  cacheLimitMb: number;
 }
 
 /** 下载配置 */
@@ -473,6 +487,8 @@ export interface SystemConfig {
   localLyric: LocalLyricSettings;
   /** 缓存配置 */
   cache: CacheSettings;
+  /** 动态封面配置 */
+  motionCover: MotionCoverSettings;
   /** 下载配置 */
   download: DownloadSettings;
   /** 流媒体总开关 */

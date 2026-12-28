@@ -7,6 +7,7 @@
  */
 
 import { decodeName, fillCover } from "../core/config";
+import { isExplicitLabel, stripExplicitLabel } from "@shared/utils/explicit";
 import { kgGatewayRequest, kgRequest } from "../core/request";
 import type { KGModule, KGSong, Quality } from "../core/types";
 
@@ -47,6 +48,12 @@ interface RawAlbumSongEntry {
     duration_flac?: number;
     duration_high?: number;
   };
+  /** 歌曲扩展信息：碟号与碟内名称由该字段提供 */
+  extend?: {
+    disc?: number;
+    cdcd?: number;
+    cd_name?: string;
+  };
   authors?: Array<{ author_id?: number | string; author_name?: string }>;
   album_info?: {
     album_name?: string;
@@ -55,6 +62,8 @@ interface RawAlbumSongEntry {
   trans_param?: {
     union_cover?: string;
     pay_block_tpl?: number;
+    /** 歌名后缀（如 "(Explicit)"、"(Live)"） */
+    songname_suffix?: string;
   };
   deprecated?: {
     pay_type?: number;
@@ -97,10 +106,38 @@ interface MobileAlbumSong {
   trans_param?: {
     union_cover?: string;
     pay_block_tpl?: number;
+    /** 歌名后缀（如 "(Explicit)"、"(Live)"） */
+    songname_suffix?: string;
   };
 }
 
-const normalizeAlbumSong = (raw: RawAlbumSongEntry, fallbackCover?: string): KGSong => {
+/**
+ * 专辑歌曲归一化附加信息
+ * @param year - 专辑发行年份
+ * @param track - 专辑内音轨号（接口缺省时按碟内顺序推导）
+ */
+interface AlbumSongContext {
+  year?: number;
+  track?: number;
+}
+
+/**
+ * 从专辑发行日期字符串解析年份
+ * @param raw - 发行日期（如 "2023-06-19"）
+ * @returns 有效年份，无法识别时返回 undefined
+ */
+const parsePublishYear = (raw: string | undefined): number | undefined => {
+  const match = raw?.trim().match(/^(\d{4})(?:$|[-/.])/);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  return year >= 1800 && year <= 9999 ? year : undefined;
+};
+
+const normalizeAlbumSong = (
+  raw: RawAlbumSongEntry,
+  fallbackCover?: string,
+  context: AlbumSongContext = {},
+): KGSong => {
   const base = raw.base ?? {};
   const audio = raw.audio_info ?? {};
   const albumInfo = raw.album_info ?? {};
@@ -150,18 +187,24 @@ const normalizeAlbumSong = (raw: RawAlbumSongEntry, fallbackCover?: string): KGS
     : [{ name: decodeName(artistStr) }];
 
   const artistId = authors[0]?.author_id !== undefined ? String(authors[0].author_id) : undefined;
+  const rawName = decodeName(base.audio_name || "");
+  const explicit = isExplicitLabel(trans.songname_suffix) || isExplicitLabel(rawName);
 
   return {
     id: String(base.audio_id || audio.hash || ""),
     audioId: base.audio_id ?? 0,
     albumAudioId: base.album_audio_id,
     hash: audio.hash_128 || audio.hash || "",
-    name: decodeName(base.audio_name || ""),
+    name: explicit ? stripExplicitLabel(rawName) : rawName,
+    explicit: explicit || undefined,
     artist: decodeName(artistStr),
     artistId,
     artists,
     album: decodeName(albumInfo.album_name || ""),
     albumId: base.album_id ?? "",
+    disc: raw.extend?.disc && raw.extend.disc > 0 ? raw.extend.disc : undefined,
+    track: context.track && context.track > 0 ? context.track : undefined,
+    year: context.year,
     cover,
     coverOriginal,
     interval: Math.round(duration / 1000),
@@ -177,7 +220,11 @@ const normalizeAlbumSong = (raw: RawAlbumSongEntry, fallbackCover?: string): KGS
   };
 };
 
-const normalizeMobileAlbumSong = (raw: MobileAlbumSong, fallbackCover?: string): KGSong => {
+const normalizeMobileAlbumSong = (
+  raw: MobileAlbumSong,
+  fallbackCover?: string,
+  context: AlbumSongContext = {},
+): KGSong => {
   const trans = raw.trans_param ?? {};
   const cover = fillCover(trans.union_cover || fallbackCover, 300);
   const coverOriginal = fillCover(trans.union_cover || fallbackCover, 480);
@@ -210,17 +257,21 @@ const normalizeMobileAlbumSong = (raw: MobileAlbumSong, fallbackCover?: string):
   const songName = raw.songname ? decodeName(raw.songname) : filename.split(" - ")[1] || filename;
 
   const artists = artistName ? artistName.split(" / ").map((name) => ({ id: name, name })) : [];
+  const explicit = isExplicitLabel(trans.songname_suffix) || isExplicitLabel(songName);
 
   return {
     id: String(raw.audio_id || raw.hash || ""),
     audioId: raw.audio_id ?? 0,
     albumAudioId: raw.album_audio_id,
     hash: raw.hash ?? "",
-    name: decodeName(songName),
+    name: explicit ? stripExplicitLabel(songName) : songName,
+    explicit: explicit || undefined,
     artist: artistName,
     artists,
     album: decodeName(raw.album_name ?? ""),
     albumId: raw.album_id ?? "",
+    track: context.track && context.track > 0 ? context.track : undefined,
+    year: context.year,
     cover,
     coverOriginal,
     interval,
@@ -273,7 +324,10 @@ const loadAlbumFromMobile = async (albumId: string) => {
   const rawSongs = songsRes.data?.info ?? [];
   const cover = fillCover(info.imgurl, 300);
   const coverOriginal = fillCover(info.imgurl, 480);
-  const songs = rawSongs.map((s) => normalizeMobileAlbumSong(s, info.imgurl));
+  const year = parsePublishYear(info.publishtime);
+  const songs = rawSongs.map((s, index) =>
+    normalizeMobileAlbumSong(s, info.imgurl, { year, track: index + 1 }),
+  );
 
   return {
     code: 200,
@@ -327,11 +381,19 @@ const album: KGModule = async (params) => {
     const detail = detailRes.data?.[0] ?? {};
     const cover = fillCover(detail.sizable_cover, 300);
     const coverOriginal = fillCover(detail.sizable_cover, 480);
+    const year = parsePublishYear(detail.publish_date);
 
     const rawSongs: RawAlbumSongEntry[] = Array.isArray(songsRes.data)
       ? songsRes.data
       : (songsRes.data?.songs ?? []);
-    const songs = rawSongs.map((item) => normalizeAlbumSong(item, detail.sizable_cover));
+    // 接口不直接给碟内音轨号，按碟号分组依序推导，保证同碟内从 1 连续递增
+    const discTrackCounters = new Map<number, number>();
+    const songs = rawSongs.map((item) => {
+      const discKey = item.extend?.disc && item.extend.disc > 0 ? item.extend.disc : 1;
+      const track = (discTrackCounters.get(discKey) ?? 0) + 1;
+      discTrackCounters.set(discKey, track);
+      return normalizeAlbumSong(item, detail.sizable_cover, { year, track });
+    });
 
     const authors = detail.authors ?? [];
     const artistName =

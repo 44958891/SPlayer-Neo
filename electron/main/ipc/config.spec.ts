@@ -18,6 +18,7 @@ vi.mock("electron", () => ({
 vi.mock("@main/store", () => ({
   store: { set: mocks.set, clear: mocks.clear, replaceAll: mocks.replaceAll },
 }));
+vi.mock("@main/services/localLyricRepo", () => ({ pruneLocalLyricRepos: vi.fn() }));
 vi.mock("@main/services/updater", () => ({
   getUpdateState: () => ({ phase: mocks.phase }),
   syncUpdateChannel: mocks.sync,

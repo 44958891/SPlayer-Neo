@@ -4,6 +4,8 @@ import { useThemeStore } from "@/stores/theme";
 import FontConfig from "@/components/settings/custom/FontConfig.vue";
 import BackgroundImagePicker from "@/components/settings/custom/BackgroundImagePicker.vue";
 import SidebarCustomizeConfig from "@/components/settings/custom/SidebarCustomizeConfig.vue";
+import MotionCoverPriority from "@/components/settings/custom/MotionCoverPriority.vue";
+import { AVAILABLE_MOTION_COVER_SOURCES } from "@/composables/useMotionCover";
 import IconLucidePalette from "~icons/lucide/palette";
 
 const appearanceCategory: SettingCategory = {
@@ -158,18 +160,6 @@ const appearanceCategory: SettingCategory = {
           defaultValue: "default",
         },
         {
-          key: "routeTransition",
-          type: "select",
-          binding: { store: "settings", path: "appearance.routeTransition" },
-          options: [
-            { value: "none", labelKey: "settings.routeTransition.none" },
-            { value: "fade", labelKey: "settings.routeTransition.fade" },
-            { value: "slide", labelKey: "settings.routeTransition.slide" },
-            { value: "zoom", labelKey: "settings.routeTransition.zoom" },
-          ],
-          defaultValue: "fade",
-        },
-        {
           key: "songListStyle",
           type: "select",
           binding: { store: "settings", path: "appearance.songListStyle" },
@@ -205,6 +195,35 @@ const appearanceCategory: SettingCategory = {
       ],
     },
     {
+      id: "softwareAnimations",
+      items: [
+        {
+          key: "reduceMotion",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.reduceMotion" },
+          defaultValue: false,
+        },
+        {
+          key: "routeTransition",
+          type: "select",
+          binding: { store: "settings", path: "appearance.routeTransition" },
+          options: [
+            { value: "none", labelKey: "settings.routeTransition.none" },
+            { value: "fade", labelKey: "settings.routeTransition.fade" },
+            { value: "slide", labelKey: "settings.routeTransition.slide" },
+            { value: "zoom", labelKey: "settings.routeTransition.zoom" },
+          ],
+          defaultValue: "fade",
+        },
+        {
+          key: "seamlessTransition",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.seamlessTransition" },
+          defaultValue: false,
+        },
+      ],
+    },
+    {
       id: "playerBar",
       items: [
         {
@@ -212,6 +231,19 @@ const appearanceCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "player.showLyricInBar" },
           defaultValue: true,
+          children: [
+            {
+              key: "barLyricMode",
+              type: "select",
+              binding: { store: "settings", path: "player.barLyricMode" },
+              options: [
+                { value: "lyric", labelKey: "settings.barLyricMode.lyric" },
+                { value: "translation", labelKey: "settings.barLyricMode.translation" },
+                { value: "word", labelKey: "settings.barLyricMode.word" },
+              ],
+              defaultValue: "translation",
+            },
+          ],
         },
         {
           key: "showProgressTooltip",
@@ -248,7 +280,7 @@ const appearanceCategory: SettingCategory = {
       ],
     },
     {
-      id: "nowPlaying",
+      id: "playerBackground",
       items: [
         {
           key: "playerBgType",
@@ -276,7 +308,7 @@ const appearanceCategory: SettingCategory = {
               options: [
                 { value: "mesh", labelKey: "settings.playerBgRenderer.mesh" },
                 { value: "isolation", labelKey: "settings.playerBgRenderer.isolation" },
-                { value: "pixi", labelKey: "settings.playerBgRenderer.pixi" },
+                { value: "titanium", labelKey: "settings.playerBgRenderer.titanium" },
               ],
               defaultValue: "mesh",
             },
@@ -323,33 +355,125 @@ const appearanceCategory: SettingCategory = {
               visible: () => useSettingsStore().player.playerBgRenderer === "mesh",
               defaultValue: false,
             },
+            {
+              key: "playerBgTitaniumPaletteAlgorithm",
+              type: "select",
+              binding: { store: "settings", path: "player.playerBgTitaniumPaletteAlgorithm" },
+              options: [
+                { value: "auto", labelKey: "settings.playerBgTitaniumPaletteAlgorithm.auto" },
+                { value: "kmeans", labelKey: "settings.playerBgTitaniumPaletteAlgorithm.kmeans" },
+                { value: "octtree", labelKey: "settings.playerBgTitaniumPaletteAlgorithm.octtree" },
+              ],
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: "auto",
+              hideDescription: true,
+            },
+            {
+              key: "playerBgTitaniumGrain",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgTitaniumGrain" },
+              min: 0,
+              max: 1,
+              step: 0.01,
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: 0.7,
+              marks: { 0: "0", 0.5: "0.5", 1: "1" },
+              hideDescription: true,
+            },
+            {
+              key: "playerBgTitaniumSparkle",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgTitaniumSparkle" },
+              min: 0,
+              max: 1,
+              step: 0.01,
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: 0.75,
+              marks: { 0: "0", 0.5: "0.5", 1: "1" },
+              hideDescription: true,
+            },
+            {
+              key: "playerBgTitaniumSheen",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgTitaniumSheen" },
+              min: 0,
+              max: 1,
+              step: 0.01,
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: 0.5,
+              marks: { 0: "0", 0.5: "0.5", 1: "1" },
+              hideDescription: true,
+            },
+            {
+              key: "playerBgTitaniumMetalness",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgTitaniumMetalness" },
+              min: 0,
+              max: 1,
+              step: 0.01,
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: 0.35,
+              marks: { 0: "0", 0.5: "0.5", 1: "1" },
+              hideDescription: true,
+            },
+            {
+              key: "playerBgTitaniumCrestShiftMs",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgTitaniumCrestShiftMs" },
+              min: 300,
+              max: 6000,
+              step: 100,
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: 2000,
+              marks: { 300: "300", 2000: "2000", 6000: "6000" },
+            },
+            {
+              key: "playerBgTitaniumDithering",
+              type: "switch",
+              binding: { store: "settings", path: "player.playerBgTitaniumDithering" },
+              visible: () => useSettingsStore().player.playerBgRenderer === "titanium",
+              defaultValue: true,
+              hideDescription: true,
+            },
           ],
         },
+      ],
+    },
+    {
+      id: "fullPlayer",
+      items: [
         {
-          key: "coverLayout",
+          key: "playerLayout",
           type: "select",
-          binding: { store: "settings", path: "player.coverLayout" },
+          binding: { store: "settings", path: "player.layout" },
           options: [
-            { value: "default", labelKey: "settings.coverLayout.default" },
-            { value: "fullscreen", labelKey: "settings.coverLayout.fullscreen" },
+            { value: "classic", labelKey: "settings.playerLayout.classic" },
+            { value: "fullCover", labelKey: "settings.playerLayout.fullCover" },
+            { value: "fullLyric", labelKey: "settings.playerLayout.fullLyric" },
+            { value: "apple", labelKey: "settings.playerLayout.apple" },
           ],
-          defaultValue: "default",
-        },
-        {
-          key: "coverLyricRatio",
-          type: "slider",
-          binding: { store: "settings", path: "player.coverLyricRatio" },
-          min: 0.3,
-          max: 0.6,
-          step: 0.05,
-          defaultValue: 0.45,
-          marks: { 0.3: "30%", 0.45: "45%", 0.6: "60%" },
-        },
-        {
-          key: "autoCenterCover",
-          type: "switch",
-          binding: { store: "settings", path: "player.autoCenterCover" },
-          defaultValue: true,
+          defaultValue: "classic",
+          // 封面占比与自动居中只作用于经典布局
+          childrenCondition: () => useSettingsStore().player.layout === "classic",
+          hideChildren: true,
+          children: [
+            {
+              key: "coverLyricRatio",
+              type: "slider",
+              binding: { store: "settings", path: "player.coverLyricRatio" },
+              min: 0.3,
+              max: 0.6,
+              step: 0.05,
+              defaultValue: 0.45,
+              marks: { 0.3: "30%", 0.45: "45%", 0.6: "60%" },
+            },
+            {
+              key: "autoCenterCover",
+              type: "switch",
+              binding: { store: "settings", path: "player.autoCenterCover" },
+              defaultValue: true,
+            },
+          ],
         },
         {
           key: "showPlaybackSource",
@@ -362,6 +486,22 @@ const appearanceCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "player.followCoverColor" },
           defaultValue: true,
+        },
+        {
+          key: "motionCover",
+          type: "switch",
+          binding: { store: "settings", path: "system.motionCover.enabled" },
+          defaultValue: false,
+          tag: { text: "Beta" },
+        },
+        {
+          key: "motionCoverPriority",
+          type: "custom",
+          component: MotionCoverPriority,
+          binding: { store: "settings", path: "system.motionCover.sourcePriority" },
+          defaultValue: ["netease"],
+          visible: () => AVAILABLE_MOTION_COVER_SOURCES.length > 1,
+          disabled: () => useSettingsStore().system.motionCover?.enabled !== true,
         },
         {
           key: "autoImmersive",

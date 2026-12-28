@@ -13,6 +13,7 @@ import { registerStreamingIpc } from "./streaming";
 import { registerLastfmIpc } from "./lastfm";
 import { registerNeteaseScrobbleIpc } from "./neteaseScrobble";
 import { registerCacheIpc } from "./cache";
+import { registerMotionCoverIpc } from "./motionCover";
 import { registerDownloadIpc } from "./download";
 import { registerMvIpc } from "./mv";
 import { registerExternalApiIpc } from "./externalApi";
@@ -25,11 +26,13 @@ import { registerAiModelIpc } from "./aiModel";
 import { registerPlaylistIpc } from "./playlist";
 import { registerRecognitionIpc } from "./recognition";
 import { registerOpenccIpc } from "./opencc";
+import { registerAutoMixIpc } from "./automix";
 
 /** 注册所有 IPC 处理 */
 export const registerIpcHandlers = (): void => {
   registerSystemIpc();
   registerPlayerIpc();
+  registerAutoMixIpc();
   registerConfigIpc();
   registerLibraryIpc();
   registerNowPlayingIpc();
@@ -48,6 +51,7 @@ export const registerIpcHandlers = (): void => {
   registerLastfmIpc();
   registerNeteaseScrobbleIpc();
   registerCacheIpc();
+  registerMotionCoverIpc();
   registerDownloadIpc();
   registerMvIpc();
   registerExternalApiIpc();

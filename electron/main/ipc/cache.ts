@@ -1,4 +1,6 @@
 import { cancelPreparedTrack } from "@main/services/playerPreload";
+import { clearMotionCover, motionCoverStats } from "@main/services/motionCover";
+import { getMotionCoverCacheDir } from "@main/utils/config";
 import { dialog, ipcMain } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -25,7 +27,14 @@ import { defaultCacheDir } from "@main/utils/paths";
 
 /** 已知的缓存类别 */
 export type CacheCategory =
-  "covers" | "artists" | "backgrounds" | "songs" | "lyric" | "lyricTTML" | "lyricMatch";
+  | "covers"
+  | "artists"
+  | "backgrounds"
+  | "songs"
+  | "motionCovers"
+  | "lyric"
+  | "lyricTTML"
+  | "lyricMatch";
 
 /** 缓存介质 */
 export type CacheKind = "file" | "db";
@@ -143,6 +152,14 @@ const categoryHandlers: Record<
     clear: () => {
       cancelPreparedTrack();
       return songCache.clearAll();
+    },
+  },
+  motionCovers: {
+    kind: "file",
+    path: getMotionCoverCacheDir,
+    size: async () => (await motionCoverStats()).totalBytes,
+    clear: async () => {
+      await clearMotionCover();
     },
   },
   lyric: {
