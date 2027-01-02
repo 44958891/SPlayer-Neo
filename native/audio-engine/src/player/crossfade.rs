@@ -6,6 +6,7 @@ use anyhow::{Result, ensure};
 use super::preload::PreparedPlayback;
 use super::{InnerPlayer, PlayerState};
 use crate::decoder::buffer::Shared;
+use crate::decoder::stems::StemWindow;
 use crate::decoder::transition_source::{MixEnvelope, TransitionPlan};
 use crate::dsp::{equalizer::Equalizer, tempo::StretchProcessor};
 use crate::metadata::AudioMetadata;
@@ -42,25 +43,19 @@ pub struct ArmedTransition {
 }
 
 impl InnerPlayer {
-    /// 绑定当前曲唯一的有限分离窗口，偏移以当前解码起点为基准
-    /// @param path - 临时声部文件
-    /// @param start - 源时间起点秒数
-    /// @param frames - 有效帧数
+    /// 绑定当前曲唯一的有限分离窗口，只做身份校验与对象交换，不访问磁盘
+    /// @param window - 锁外核验完成的分离窗口，起点相对当前解码起点
     /// @param source - 分析时的音源身份
-    /// @returns 音源仍匹配时安装窗口
-    pub fn install_stems(&self, path: &str, start: f64, frames: u32, source: &str) -> Result<bool> {
+    /// @returns 音源仍匹配且存在当前播放缓冲时安装窗口
+    pub fn install_stems(&self, window: Arc<StemWindow>, source: &str) -> bool {
         if self.current_source.as_deref() != Some(source) {
-            return Ok(false);
+            return false;
         }
-        if let Some(shared) = &self.shared {
-            shared.set_stems(Some(crate::decoder::stems::StemWindow::load(
-                path,
-                start - self.seek_base,
-                frames,
-            )?));
-            return Ok(true);
-        }
-        Ok(false)
+        let Some(shared) = &self.shared else {
+            return false;
+        };
+        shared.set_stems(Some(window));
+        true
     }
     /// 沿用现有绑定参数安排帧级过渡，自动混音作为可选扩展
     /// @param id - 预载槽位标识

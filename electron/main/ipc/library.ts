@@ -21,6 +21,11 @@ import {
 import { startScan, cancelScan, isScanning, scannedToUpsert } from "@main/services/scanner";
 import { getEngine } from "@main/services/engine";
 import {
+  authorizeCoverSelection,
+  readAuthorizedCover,
+  requireLibraryAudioPath,
+} from "@main/services/libraryFileAccess";
+import {
   applyArtistAvatarCandidate,
   cancelArtistAvatarQueue,
   fetchArtistAvatar,
@@ -347,6 +352,7 @@ export const registerLibraryIpc = (): void => {
         const record = await applyArtistAvatarCandidate(name, candidate as KnownArtistIdentity);
         return { success: true, data: record };
       } catch (error) {
+        libraryLog.warn(`应用歌手候选失败 [${name}]:`, error);
         if (error instanceof AvatarNetworkError || error instanceof ArtistAvatarNetworkError) {
           return { success: false, error: ErrorCode.NETWORK_ERROR };
         }
@@ -431,16 +437,18 @@ export const registerLibraryIpc = (): void => {
   });
 
   // 批量写入文件标签并写回数据库
-  ipcMain.handle("library:writeTags", async (_event, edits: TagEditRequest[]) => {
+  ipcMain.handle("library:writeTags", async (event, edits: TagEditRequest[]) => {
     try {
+      if (!Array.isArray(edits) || edits.length > 5000) throw new Error("无效标签请求");
       const requests: JsTagWriteRequest[] = [];
       // 实际带封面写入的路径集合
       const replacedCovers = new Set<string>();
       for (const edit of edits) {
         const { coverPath, coverUrl, ...fields } = edit;
+        fields.path = await requireLibraryAudioPath(edit.path);
         let cover: Buffer | undefined;
         if (coverPath) {
-          cover = await fs.readFile(coverPath);
+          cover = await readAuthorizedCover(event.sender.id, coverPath);
         } else if (coverUrl) {
           cover = (await fetchBytes(coverUrl, { requireImage: true })) ?? undefined;
           if (!cover) libraryLog.warn(`封面下载失败，跳过封面只写文本: ${coverUrl}`);
@@ -478,7 +486,7 @@ export const registerLibraryIpc = (): void => {
   });
 
   // 弹出文件选择器，选择封面图片，返回路径与预览 dataUrl
-  ipcMain.handle("library:pickCoverImage", async () => {
+  ipcMain.handle("library:pickCoverImage", async (event) => {
     const result = await dialog.showOpenDialog({
       title: "选择封面图片",
       properties: ["openFile"],
@@ -498,6 +506,7 @@ export const registerLibraryIpc = (): void => {
       const data = await fs.readFile(coverPath);
       const thumb = await getEngine().makeImageThumbnail(data, 300);
       const dataUrl = `data:image/jpeg;base64,${Buffer.from(thumb).toString("base64")}`;
+      authorizeCoverSelection(event.sender.id, coverPath);
       return { success: true, data: { path: coverPath, dataUrl } };
     } catch (error) {
       libraryLog.error("读取封面图片失败:", error);
@@ -508,10 +517,14 @@ export const registerLibraryIpc = (): void => {
   // 删除曲目文件并从数据库移除
   ipcMain.handle("library:deleteTracks", async (_event, paths: string[]) => {
     try {
+      if (!Array.isArray(paths) || paths.length > 5000) throw new Error("无效删除请求");
       const failed: string[] = [];
       for (const filePath of paths) {
         try {
-          await fs.unlink(filePath);
+          const registeredPath = await requireLibraryAudioPath(filePath);
+          await fs.unlink(registeredPath).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          });
           // 同步清理同名歌词附档，避免删歌后磁盘留下一堆孤儿 .lrc/.ttml
           const base = filePath.slice(0, filePath.length - path.extname(filePath).length);
           await Promise.all(SIDECAR_EXTS.map((ext) => fs.unlink(`${base}${ext}`).catch(() => {})));

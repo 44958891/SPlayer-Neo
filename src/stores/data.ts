@@ -64,8 +64,10 @@ export const useDataStore = defineStore(
     const dailyRecommend = shallowRef<Track[]>([]);
     /** 历史每日推荐（不含今日，最新在前） */
     const dailyHistory = shallowRef<DailyRecommendEntry[]>([]);
-    /** 进行中的拉取，去重并发调用 */
-    let dailyRecommendLoading: Promise<Track[]> | null = null;
+    /** 归档与写入操作的归属代数：uid 切换时递增，迟到的旧任务写入据此丢弃 */
+    let dailyGeneration = 0;
+    /** 进行中的拉取及其归属代数，同代并发去重，跨账号不复用 */
+    let dailyRecommendLoading: { generation: number; promise: Promise<Track[]> } | null = null;
 
     /** 用归档刷新今日 / 历史两个对外 ref */
     const syncDaily = (): void => {
@@ -80,28 +82,34 @@ export const useDataStore = defineStore(
      * 缓存按 userId 分键（`daily-recommend-archive:${uid}`）
      * 新一天的数据会把旧数据沉淀进历史归档（IndexedDB 持久化，保留近 14 天）
      * 逻辑日以 6:00 为界，失败返回空数组。各处可直接调用，已就绪时即时返回
+     * 拉取单飞按 uid/generation 隔离：账号切换后旧请求不复用、迟到写入全部丢弃
      * @param force - 强制重新拉取并覆盖当天归档
      */
     const ensureDailyRecommend = async (force = false): Promise<Track[]> => {
       const uid = user.profile?.userId ?? null;
       if (uid == null) return [];
-      // 用户切换 → 丢弃旧用户的内存归档，避免串数据
+      // 用户切换 → 递增代数并丢弃旧用户的内存归档，旧任务后续读写全部失效
       if (dailyArchiveUserId !== uid) {
-        dailyArchive = [];
+        dailyGeneration += 1;
         dailyArchiveUserId = uid;
+        dailyArchive = [];
         dailyRecommend.value = [];
         dailyHistory.value = [];
+        dailyRecommendLoading = null;
       }
+      const generation = dailyGeneration;
       const cacheKey = `daily-recommend-archive:${uid}`;
       const head = dailyArchive[0];
       if (!force && head?.date === todayKey() && head.tracks.length > 0) {
         return dailyRecommend.value;
       }
-      if (dailyRecommendLoading) return dailyRecommendLoading;
-      dailyRecommendLoading = (async () => {
+      if (dailyRecommendLoading?.generation === generation) return dailyRecommendLoading.promise;
+      const task = (async (): Promise<Track[]> => {
         try {
           if (dailyArchive.length === 0) {
             const cached = await cacheDb.getItem<DailyRecommendEntry[]>(cacheKey).catch(() => null);
+            // 等待期间账号已切换 → 本任务作废，不读不写
+            if (dailyGeneration !== generation) return dailyRecommend.value;
             if (cached?.length) {
               dailyArchive = cached;
               syncDaily();
@@ -112,6 +120,8 @@ export const useDataStore = defineStore(
             return dailyRecommend.value;
           }
           const tracks = await fetchDailySongs();
+          // 请求完成前复核代数：迟到结果丢弃，避免旧账号推荐写入新账号展示
+          if (dailyGeneration !== generation) return dailyRecommend.value;
           if (tracks.length > 0) {
             // 当天已在归档则覆盖，否则前插为新的一天
             const rest =
@@ -125,10 +135,11 @@ export const useDataStore = defineStore(
           console.warn("[data] daily recommend failed:", error);
           return dailyRecommend.value;
         } finally {
-          dailyRecommendLoading = null;
+          if (dailyRecommendLoading?.generation === generation) dailyRecommendLoading = null;
         }
       })();
-      return dailyRecommendLoading;
+      dailyRecommendLoading = { generation, promise: task };
+      return task;
     };
 
     /** 辅助平台登录资料 */

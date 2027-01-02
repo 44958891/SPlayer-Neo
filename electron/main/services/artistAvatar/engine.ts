@@ -9,6 +9,7 @@
  */
 
 import { sendToMain } from "@main/utils/broadcast";
+import { getArtistTracks } from "@main/database/queries";
 import { libraryLog } from "@main/utils/logger";
 import type {
   ArtistAvatarCandidate,
@@ -250,14 +251,7 @@ const runPipeline = async (
       const expected = beginArtistAvatarRevision(key);
       if (expected === null) return toTerminalRecord(row);
       try {
-        const identity =
-          sanitizeIdentity(request.preferred) ??
-          (row.platform && row.platform_id
-            ? sanitizeIdentity({
-                platform: row.platform as KnownArtistIdentity["platform"],
-                id: row.platform_id,
-              })
-            : undefined);
+        const identity = sanitizeIdentity(request.preferred);
         let candidate: ArtistAvatarCandidate | null = null;
         if (identity) {
           try {
@@ -275,7 +269,27 @@ const runPipeline = async (
         }
         if (!candidate) {
           // known 身份失效（歌手删除/无图）回落按名搜索
-          const result = await searchArtistAvatarCandidates(toSearchRequest(request));
+          let verifiedRequest = request;
+          if (!request.representativeTracks?.length && !request.representativeAlbums?.length) {
+            const tracks = getArtistTracks(request.name);
+            verifiedRequest = {
+              ...request,
+              representativeTracks: [...tracks]
+                .sort((a, b) => b.duration - a.duration)
+                .slice(0, TRACK_HINT_LIMIT)
+                .map((track) => ({
+                  name: track.title,
+                  album: track.album?.name,
+                  duration: track.duration,
+                })),
+              representativeAlbums: [
+                ...new Set(
+                  tracks.map((track) => track.album?.name).filter((name): name is string => !!name),
+                ),
+              ].slice(0, ALBUM_HINT_LIMIT),
+            };
+          }
+          const result = await searchArtistAvatarCandidates(toSearchRequest(verifiedRequest));
           candidate = result.resolved ?? null;
         }
         if (!candidate?.avatar) {
@@ -572,7 +586,7 @@ export const matchArtistAvatarCandidates = async (
  */
 export const applyArtistAvatarCandidate = async (
   name: string,
-  candidate: KnownArtistIdentity,
+  candidate: KnownArtistIdentity & { name?: string },
 ): Promise<ArtistAvatarRecord> => {
   const item = normalizeQueueItem({ name });
   if (!item) throw new Error("歌手名无效");
@@ -585,8 +599,11 @@ export const applyArtistAvatarCandidate = async (
     await semaphore.acquire();
     try {
       // 酷我凭 id 无法直链，携带名字提示供回查；其余源忽略该提示
+      const candidateName =
+        typeof candidate.name === "string" ? candidate.name.trim().slice(0, 200) : "";
       const resolved = await resolvePreferredAvatar(identity, {
-        name: item.request.name,
+        name: candidateName || item.request.name,
+        aliases: candidateName ? [item.request.name] : undefined,
       });
       if (!resolved?.avatar) throw new Error("候选头像不可用");
       let bytes: Buffer;
@@ -747,8 +764,9 @@ export const prefetchArtistAvatars = async (
   // 未命中项排队解析并等待终态
   queueArtistAvatars(missNames.map((name) => ({ name })));
   await Promise.all(
-    missNames.map(async (key) => {
-      const name = unique.get(key) ?? key;
+    missNames.map(async (displayName) => {
+      const key = normalizeArtistKey(displayName);
+      const name = unique.get(key) ?? displayName;
       const record = await ensurePipeline(key, { name }, false);
       if (record?.avatar) result[key] = record.avatar;
     }),

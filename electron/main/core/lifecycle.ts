@@ -1,12 +1,14 @@
 import { app } from "electron";
 import { shutdown as shutdownMedia } from "@main/services/media";
 import { closeDatabase } from "@main/database";
+import { flushAllPluginStorage } from "@main/plugins/storage";
 import { pluginRegistry } from "@main/plugins/registry";
 import { dispose as disposePlaybackBridge } from "@main/plugins/playbackBridge";
 import { stopServer } from "@main/server";
 import { stopMcpServer } from "@main/services/mcp/http";
 import { stopStreamingPlayback } from "@main/services/streaming/playback";
 import { disposeUpdater } from "@main/services/updater";
+import { stopImageCacheEviction } from "@main/services/imageCacheEviction";
 import { coreLog } from "@main/utils/logger";
 import { isAppQuitting } from "@main/utils/lifecycle";
 
@@ -25,6 +27,9 @@ const cleanupTasks: Array<[string, () => void | Promise<void>]> = [
   ],
   ["系统媒体", shutdownMedia],
   ["更新服务", disposeUpdater],
+  ["图片缓存维护", stopImageCacheEviction],
+  // 插件存储为去抖异步写，退出时必须排水落盘，先于数据库关闭
+  ["插件存储落盘", flushAllPluginStorage],
   ["数据库", closeDatabase],
 ];
 

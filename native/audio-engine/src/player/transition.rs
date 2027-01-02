@@ -135,6 +135,11 @@ impl InnerPlayer {
         Arc::clone(&self.load_token)
     }
 
+    /// 获取当前解码基准（秒），供绑定层在锁外读盘前快照并在提交前复核
+    pub fn seek_base(&self) -> f64 {
+        self.seek_base
+    }
+
     /// 获取解码侧共享均衡器
     pub fn equalizer_handle(&self) -> Arc<Mutex<Equalizer>> {
         Arc::clone(&self.equalizer)

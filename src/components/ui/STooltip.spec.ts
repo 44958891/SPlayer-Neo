@@ -1,140 +1,149 @@
-/* eslint-disable vue/one-component-per-file -- reka 替身组件集中声明在本文件内，属测试脚手架而非业务组件 */
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, withDirectives } from "vue";
-import { vTooltip } from "@/directives/tooltip";
+import { defineComponent, h } from "vue";
+import type { VNode } from "vue";
 import STooltip from "./STooltip.vue";
 
-// 测试结束自动卸载全部挂载实例，保证互斥计数正确释放
-enableAutoUnmount(afterEach);
-
-/**
- * TooltipProvider 替身：暴露 delayDuration 供断言默认延迟
- */
-const TooltipProviderStub = defineComponent({
-  props: { delayDuration: { type: Number, default: undefined } },
-  template: `<div data-test="provider" :data-delay="delayDuration"><slot /></div>`,
-});
-
-/**
- * TooltipTrigger 替身：直接渲染触发内容
- */
-const TooltipTriggerStub = defineComponent({
-  template: `<div data-test="trigger"><slot /></div>`,
-});
-
-/**
- * TooltipPortal 替身：不传送，就地渲染
- */
-const TooltipPortalStub = defineComponent({
-  template: `<div data-test="portal"><slot /></div>`,
-});
-
-/**
- * TooltipContent 替身：透传父级 class 便于断言共享皮肤类
- */
-const TooltipContentStub = defineComponent({
-  template: `<div data-test="content"><slot /></div>`,
-});
-
-/**
- * TooltipRoot 替身：mounted 时模拟打开，点击模拟关闭
- */
-const TooltipRootStub = defineComponent({
-  props: { disabled: { type: Boolean, default: false } },
-  emits: ["update:open"],
-  mounted() {
-    if (!this.disabled) this.$emit("update:open", true);
-  },
-  template: `<div data-test="root" @click="$emit('update:open', false)"><slot /></div>`,
-});
-
-const mountTooltip = (content = "组件提示") =>
-  mount(STooltip, {
-    props: { content },
-    global: {
-      directives: { tooltip: vTooltip },
-      components: {
-        TooltipProvider: TooltipProviderStub,
-        TooltipRoot: TooltipRootStub,
-        TooltipTrigger: TooltipTriggerStub,
-        TooltipPortal: TooltipPortalStub,
-        TooltipContent: TooltipContentStub,
-      },
-    },
-  });
-
-const mountHost = () => {
-  const Host = defineComponent({
-    render() {
-      return withDirectives(h("div", { class: "tip-host" }, "t"), [[vTooltip, "指令提示"]]);
-    },
-  });
-  return mount(Host, {
-    attachTo: document.body,
-    global: { directives: { tooltip: vTooltip } },
-  });
+/** 断言文档与组件树中不存在任何提示层与 tooltip 角色 */
+const expectNoLayer = (wrapper: { element: Element }): void => {
+  expect(document.getElementById("s-tooltip-layer")).toBeNull();
+  expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(0);
+  expect(wrapper.element.querySelector('[role="tooltip"]')).toBeNull();
 };
 
-const layerVisible = (): boolean =>
-  document.getElementById("s-tooltip-layer")?.classList.contains("s-tooltip--visible") ?? false;
+/** mountTooltip 可接收的属性，content 必填 */
+type TooltipProps = {
+  content: string;
+  side?: string;
+  align?: string;
+  sideOffset?: number;
+  delay?: number;
+  disabled?: boolean;
+};
+
+/**
+ * 挂载 STooltip，默认插槽为无名图标按钮
+ * @param props - 组件属性
+ * @param slot - 默认插槽渲染函数
+ */
+const mountTooltip = (props: TooltipProps, slot?: () => VNode | VNode[]) =>
+  mount(STooltip, {
+    props,
+    slots: {
+      default:
+        slot ??
+        (() => h("button", { class: "trigger-btn" }, [h("span", { "aria-hidden": "true" })])),
+    },
+  });
 
 beforeEach(() => {
+  // 若实现残留任何延迟显示定时器，推进时间后必然出现提示层，以此证伪
   vi.useFakeTimers();
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    cb(0);
-    return 1;
-  });
-  vi.stubGlobal("cancelAnimationFrame", () => {});
 });
 
 afterEach(() => {
-  document.getElementById("s-tooltip-layer")?.remove();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-describe("STooltip 共享视觉与互斥", () => {
-  it("默认延迟 300ms，内容沿用共享皮肤类", () => {
-    const wrapper = mountTooltip();
-    const provider = wrapper.find('[data-test="provider"]');
-    expect(provider.attributes("data-delay")).toBe("300");
-    const content = wrapper.find('[data-test="content"]');
-    expect(content.classes()).toContain("s-tooltip");
-    expect(content.text()).toBe("组件提示");
+describe("STooltip 无浮层渲染", () => {
+  it("只渲染插槽触发元素，hover/focus 均无提示层，点击照常触发", async () => {
+    const onClick = vi.fn();
+    const wrapper = mountTooltip({ content: "组件提示" }, () =>
+      h("button", { class: "trigger-btn", onClick }, [h("span", { "aria-hidden": "true" })]),
+    );
+    const btn = wrapper.find("button.trigger-btn");
+    expect(btn.exists()).toBe(true);
+    await btn.trigger("mouseenter");
+    await btn.trigger("focusin");
+    vi.advanceTimersByTime(1000);
+    expectNoLayer(wrapper);
+    await btn.trigger("click");
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it("显式 delay 覆盖默认值", () => {
-    const wrapper = mount(STooltip, {
-      props: { content: "x", delay: 120 },
-      global: {
-        directives: { tooltip: vTooltip },
-        components: {
-          TooltipProvider: TooltipProviderStub,
-          TooltipRoot: TooltipRootStub,
-          TooltipTrigger: TooltipTriggerStub,
-          TooltipPortal: TooltipPortalStub,
-          TooltipContent: TooltipContentStub,
-        },
+  it("触发元素结构与类名保持原样，无包裹节点", () => {
+    const wrapper = mountTooltip({ content: "x" }, () =>
+      h("div", { class: "custom-root other-class" }, "文本"),
+    );
+    const root = wrapper.find("div.custom-root");
+    expect(root.exists()).toBe(true);
+    expect(root.classes()).toEqual(["custom-root", "other-class"]);
+    expect(root.text()).toBe("文本");
+    expect(wrapper.element).toBe(root.element);
+  });
+
+  it("非单根插槽原样渲染，不挂名称指令", () => {
+    const wrapper = mountTooltip({ content: "x" }, () => [h("span", "a"), h("span", "b")]);
+    expect(wrapper.findAll("span")).toHaveLength(2);
+    expect(wrapper.find("span").attributes("aria-label")).toBeUndefined();
+    expectNoLayer(wrapper);
+  });
+
+  it("单根组件插槽的指令转发到组件根元素，无名图标触发器获得名称", () => {
+    const IconTrigger = defineComponent({
+      render() {
+        return h("button", { class: "stub-btn" }, [h("span", { "aria-hidden": "true" })]);
       },
     });
-    expect(wrapper.find('[data-test="provider"]').attributes("data-delay")).toBe("120");
+    const wrapper = mountTooltip({ content: "组件提示" }, () => h(IconTrigger));
+    expect(wrapper.find("button.stub-btn").attributes("aria-label")).toBe("组件提示");
+    expectNoLayer(wrapper);
   });
 
-  it("组件浮层打开时抑制共享指令浮层，关闭后恢复", async () => {
-    const tooltip = mountTooltip();
-    // Root 替身 mounted 即派发 open，抑制应已生效
-    const host = mountHost();
-    await host.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(layerVisible()).toBe(false);
+  it("组件触发器自带显式 aria-label 时保持原值", () => {
+    const IconTrigger = defineComponent({
+      inheritAttrs: false,
+      props: { label: String },
+      render() {
+        return h("button", { class: "stub-btn", "aria-label": this.label }, [
+          h("span", { "aria-hidden": "true" }),
+        ]);
+      },
+    });
+    const wrapper = mountTooltip({ content: "组件提示" }, () =>
+      h(IconTrigger, { label: "原有名称" }),
+    );
+    expect(wrapper.find("button.stub-btn").attributes("aria-label")).toBe("原有名称");
+  });
+});
 
-    // Root 替身点击模拟关闭浮层
-    await tooltip.find('[data-test="root"]').trigger("click");
-    vi.advanceTimersByTime(300);
-    await host.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(layerVisible()).toBe(true);
-    expect(host.element.getAttribute("aria-describedby")).toContain("s-tooltip-layer");
+describe("STooltip 可访问名称", () => {
+  it("触发元素无可访问名称时以 content 补充 aria-label", () => {
+    const wrapper = mountTooltip({ content: "组件提示" });
+    expect(wrapper.find("button.trigger-btn").attributes("aria-label")).toBe("组件提示");
+  });
+
+  it("显式 aria-label 不被覆盖", () => {
+    const wrapper = mountTooltip({ content: "组件提示" }, () =>
+      h("button", { class: "trigger-btn", "aria-label": "原有名称" }),
+    );
+    expect(wrapper.find("button.trigger-btn").attributes("aria-label")).toBe("原有名称");
+  });
+
+  it("disabled 时不补充名称", () => {
+    const wrapper = mountTooltip({ content: "x", disabled: true });
+    expect(wrapper.find("button.trigger-btn").attributes("aria-label")).toBeUndefined();
+  });
+
+  it("content 更新即时刷新可访问名称", async () => {
+    const wrapper = mountTooltip({ content: "旧名称" });
+    const btn = wrapper.find("button.trigger-btn");
+    expect(btn.attributes("aria-label")).toBe("旧名称");
+    await wrapper.setProps({ content: "新名称" });
+    expect(btn.attributes("aria-label")).toBe("新名称");
+  });
+});
+
+describe("STooltip 历史参数兼容", () => {
+  it("side / align / sideOffset / delay 仍可传入且不报错", () => {
+    const wrapper = mountTooltip({
+      content: "x",
+      side: "bottom",
+      align: "end",
+      sideOffset: 16,
+      delay: 120,
+    });
+    expect(wrapper.find("button.trigger-btn").exists()).toBe(true);
+    expectNoLayer(wrapper);
   });
 });

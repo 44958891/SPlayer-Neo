@@ -7,7 +7,9 @@ import { store } from "@main/store";
 import { isDev, isMac, isPortable, isAppX } from "@main/utils/config";
 import { updaterLog } from "@main/utils/logger";
 import type { UpdateEvent, UpdateMeta, UpdateMode, UpdateState } from "@shared/types/update";
+import { publicAppVersion } from "@shared/utils/appVersion";
 import { normalizeUpdateChannel, type UpdateChannel } from "@shared/types/settings";
+import { PublicTagGitHubProvider } from "./updaterPublicTagProvider";
 
 const { autoUpdater } = electronUpdater;
 const RELEASES_URL = "https://github.com/44958891/SPlayer-Neo/releases";
@@ -85,7 +87,25 @@ const applyChannel = (): void => {
   autoUpdater.channel = state.channel === "stable" ? "latest" : state.channel;
   autoUpdater.allowPrerelease = state.channel === "beta";
   autoUpdater.allowDowngrade = false;
-  autoUpdater.setFeedURL({ provider: "github", owner: "44958891", repo: "SPlayer-Neo" });
+  // custom provider 兼容公开两段式标签：feed 内归一化解析，请求与下载还原真实标签
+  autoUpdater.setFeedURL({
+    provider: "custom",
+    updateProvider: PublicTagGitHubProvider,
+    owner: "44958891",
+    repo: "SPlayer-Neo",
+  });
+};
+
+/**
+ * 发布标签还原：真实 tag 优先；provider 返回的归一化 v 前缀标签折叠回公开两段号，
+ * 缺失时按清单内部 SemVer 推导（x.y.0 折叠为 x.y，非零修订保留三段）
+ * @param info - 更新器返回的发布信息
+ * @returns 指向真实发布页的标签
+ */
+const releaseTagOf = (info: UpdateInfo): string => {
+  const raw = (info as UpdateInfo & { tag?: unknown }).tag;
+  if (typeof raw !== "string" || raw === "") return `v${publicAppVersion(info.version)}`;
+  return /^v\d/.test(raw) ? `v${publicAppVersion(raw.slice(1))}` : raw;
 };
 
 /**
@@ -95,14 +115,13 @@ const applyChannel = (): void => {
  */
 const toMeta = (info: UpdateInfo): UpdateMeta => {
   const notes = info.releaseNotes;
-  const tag = `v${info.version}`;
   return {
-    version: info.version,
+    version: publicAppVersion(info.version),
     releaseNotes:
       typeof notes === "string" ? notes : (notes ?? []).map((item) => item.note ?? "").join("\n\n"),
     releaseDate: info.releaseDate,
     size: Math.max(0, ...info.files.map((file) => file.size ?? 0)),
-    releaseUrl: `${RELEASES_URL}/tag/${encodeURIComponent(tag)}`,
+    releaseUrl: `${RELEASES_URL}/tag/${encodeURIComponent(releaseTagOf(info))}`,
   };
 };
 
@@ -262,13 +281,19 @@ export const quitAndInstall = (): UpdateState => {
   return getUpdateState();
 };
 
+/**
+ * 仅信任 https 发布页链接，元数据异常时回退内置地址，避免任意协议交给系统打开
+ * @param url - 更新元数据中的发布页链接
+ * @returns 可安全交给 shell 打开的 URL
+ */
+export const safeReleaseUrl = (url: string | undefined): string =>
+  url && URL.canParse(url) && new URL(url).protocol === "https:" ? url : RELEASES_URL;
+
 /** 打开已验证的发布页，商店版交给商店管理 */
 export const openDownloadPage = (): void => {
-  void shell.openExternal(
-    state.mode === "store"
-      ? "ms-windows-store://updates"
-      : (state.meta?.releaseUrl ?? RELEASES_URL),
-  );
+  const target =
+    state.mode === "store" ? "ms-windows-store://updates" : safeReleaseUrl(state.meta?.releaseUrl);
+  void shell.openExternal(target);
 };
 
 /**

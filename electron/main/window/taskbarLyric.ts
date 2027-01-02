@@ -321,6 +321,14 @@ export const createTaskbarLyricWindow = (): BrowserWindow | null => {
     taskbarLyricWindow.loadFile(join(__dirname, "../renderer/windows/taskbar-lyric/index.html"));
   }
 
+  // 显隐是低频事件（仅空间收缩/恢复时触发），点对点下发本窗口，不做高频广播
+  taskbarLyricWindow.on("show", () => {
+    taskbarLyricWindow?.webContents.send("taskbarLyric:visibleState", true);
+  });
+  taskbarLyricWindow.on("hide", () => {
+    taskbarLyricWindow?.webContents.send("taskbarLyric:visibleState", false);
+  });
+
   taskbarLyricWindow.once("ready-to-show", () => {
     const win = taskbarLyricWindow;
     const svc = service;

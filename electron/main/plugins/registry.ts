@@ -413,7 +413,8 @@ class PluginRegistry extends EventEmitter {
     } catch {
       /* ignore */
     }
-    pluginStorageDrop(id);
+    // 等待待写盘取消与在途写结束后再删数据文件，旧写入不会复活已删数据
+    await pluginStorageDrop(id);
     // 同步清除该插件的音源体检记录，避免残留影响后续同 ID 插件
     healthClear(id);
 

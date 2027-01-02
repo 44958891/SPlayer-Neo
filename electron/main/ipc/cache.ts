@@ -1,7 +1,7 @@
 import { cancelPreparedTrack } from "@main/services/playerPreload";
 import { clearMotionCover, motionCoverStats } from "@main/services/motionCover";
 import { getMotionCoverCacheDir } from "@main/utils/config";
-import { dialog, ipcMain } from "electron";
+import { dialog, ipcMain, type WebContents } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { existsSync, type Dirent } from "node:fs";
@@ -14,6 +14,13 @@ import {
   getSongCacheDir,
 } from "@main/utils/config";
 import { syncCoverCacheDir } from "@main/services/engine";
+import {
+  initImageCacheEviction,
+  pinCacheFile,
+  purgeImageCacheRecency,
+  resolveBackgroundPinPath,
+  unpinCacheFile,
+} from "@main/services/imageCacheEviction";
 import { getDb } from "@main/database";
 import { clearLyricCache } from "@main/database/lyricCache";
 import { clearLyricTtmlCache } from "@main/database/lyricTtmlCache";
@@ -74,7 +81,7 @@ const dirSize = async (dir: string): Promise<number> => {
 };
 
 /**
- * 清空目录但保留目录本身
+ * 清空目录但保留目录本身，并同步清除该目录的读取近因记录
  * @param dir - 目录路径
  */
 const clearDir = async (dir: string): Promise<void> => {
@@ -83,6 +90,7 @@ const clearDir = async (dir: string): Promise<void> => {
   await Promise.all(
     entries.map((name) => fs.rm(path.join(dir, name), { recursive: true, force: true })),
   );
+  purgeImageCacheRecency(dir);
 };
 
 /**
@@ -192,8 +200,54 @@ const idsByKind = (kind: CacheKind): CacheCategory[] =>
     (id) => categoryHandlers[id].kind === kind,
   );
 
-/** 注册缓存相关 IPC */
+/** 每个 sender 同时钉住的活动背景数上限 */
+const MAX_ACTIVE_BG_PINS_PER_SENDER = 4;
+
+/** sender → 已钉活动背景路径键（插入序） */
+const activeBackgroundPins = new Map<WebContents, string[]>();
+const backgroundSenderSubscriptions = new WeakSet<WebContents>();
+
+/**
+ * 解除某 sender 的全部活动背景钉住
+ * @param sender - 来源 webContents
+ */
+const unpinActiveBackgrounds = (sender: WebContents): void => {
+  const keys = activeBackgroundPins.get(sender);
+  if (!keys) return;
+  for (const key of keys) unpinCacheFile(key);
+  activeBackgroundPins.delete(sender);
+};
+
+/** 注册缓存相关 IPC；同时启动封面/头像/背景的可重建缓存容量维护 */
 export const registerCacheIpc = (): void => {
+  initImageCacheEviction();
+
+  /**
+   * 渲染端上报当前活动背景图，容量维护永不删除
+   * 只接受 backgrounds 目录内的 cache:// URL 或绝对路径，其余一律不钉；
+   * 上报变化先解除旧钉，sender 销毁时整体解钉，单 sender 有钉住上限
+   */
+  ipcMain.handle("cache:setActiveBackground", (event, src: string | null): boolean => {
+    const sender = event.sender;
+    unpinActiveBackgrounds(sender);
+    const resolved = src ? resolveBackgroundPinPath(src) : null;
+    if (!resolved) return false;
+
+    let keys = activeBackgroundPins.get(sender);
+    if (!keys) {
+      keys = [];
+      activeBackgroundPins.set(sender, keys);
+      if (!backgroundSenderSubscriptions.has(sender)) {
+        backgroundSenderSubscriptions.add(sender);
+        sender.once("destroyed", () => unpinActiveBackgrounds(sender));
+      }
+    }
+    if (keys.length >= MAX_ACTIVE_BG_PINS_PER_SENDER) return false;
+    pinCacheFile(resolved);
+    keys.push(resolved);
+    systemLog.info(`[cache] active background pinned: ${resolved}`);
+    return true;
+  });
   ipcMain.handle("cache:getStats", async (): Promise<CacheStat[]> => {
     const ids = Object.keys(categoryHandlers) as CacheCategory[];
     return Promise.all(
@@ -249,6 +303,7 @@ export const registerCacheIpc = (): void => {
       }
       await Promise.all(idsByKind("file").map((id) => categoryHandlers[id].clear()));
       store.set("cache.dir", next);
+      purgeImageCacheRecency();
       syncCoverCacheDir();
       songCache.reloadDir();
       systemLog.info(`[cache] dir switched to ${next}`);
@@ -260,6 +315,7 @@ export const registerCacheIpc = (): void => {
   ipcMain.handle("cache:resetDir", async (): Promise<string> => {
     await Promise.all(idsByKind("file").map((id) => categoryHandlers[id].clear()));
     store.set("cache.dir", null);
+    purgeImageCacheRecency();
     syncCoverCacheDir();
     songCache.reloadDir();
     return defaultCacheDir;

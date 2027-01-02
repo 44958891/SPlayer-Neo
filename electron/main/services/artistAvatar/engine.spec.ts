@@ -5,6 +5,8 @@ import type { ArtistAvatarQueueRequest, ArtistAvatarRecord } from "@shared/types
 
 /** getDb 桩：指向内存库，阻断 better-sqlite3 原生加载 */
 const state = vi.hoisted(() => ({ db: null as DatabaseSync | null }));
+const evidence = vi.hoisted(() => ({ tracks: vi.fn(() => []) }));
+vi.mock("@main/database/queries", () => ({ getArtistTracks: evidence.tracks }));
 vi.mock("@main/database/index", () => ({ getDb: () => state.db }));
 
 /** 事件桩：sendToMain 仅主窗口 */
@@ -24,6 +26,7 @@ const providerState = vi.hoisted(() => ({
   active: 0,
   maxActive: 0,
   calls: [] as string[],
+  hints: [] as Array<{ name?: string; aliases?: string[] } | undefined>,
 }));
 vi.mock("./providers", () => {
   class ArtistAvatarNetworkError extends Error {
@@ -50,7 +53,11 @@ vi.mock("./providers", () => {
       providerState.calls.push(`search:${request.name}`);
       return track(providerState.impls.get(request.name), { candidates: [], ambiguous: true });
     },
-    resolvePreferredAvatar: (known: { platform: string; id: string }) => {
+    resolvePreferredAvatar: (
+      known: { platform: string; id: string },
+      hint?: { name?: string; aliases?: string[] },
+    ) => {
+      providerState.hints.push(hint);
       providerState.calls.push(`preferred:${known.platform}:${known.id}`);
       return track(providerState.impls.get(`preferred:${known.id}`), null);
     },
@@ -91,6 +98,7 @@ import {
   applyArtistAvatarCandidate,
   cancelArtistAvatarQueue,
   queueArtistAvatars,
+  prefetchArtistAvatars,
   refreshArtistAvatar,
   resolveArtistAvatar,
   setArtistAvatarManualLock,
@@ -162,6 +170,7 @@ describe("头像解析引擎行为", () => {
     providerState.active = 0;
     providerState.maxActive = 0;
     providerState.calls = [];
+    providerState.hints = [];
     imageState.downloads.clear();
     imageState.stores.clear();
     imageState.committed = [];
@@ -171,6 +180,14 @@ describe("头像解析引擎行为", () => {
   afterEach(() => {
     cancelArtistAvatarQueue();
     state.db?.close();
+  });
+
+  it("旧批量预取接口统一使用小写键，不创建显示名重复记录", async () => {
+    await prefetchArtistAvatars(["Jay Chou", "jay chou"]);
+    await settle();
+    const rows = state.db!.prepare("SELECT key FROM artist_avatars").all();
+    expect(rows).toEqual([{ key: "jay chou" }]);
+    expect(getArtistAvatarRow("Jay Chou")).toBeNull();
   });
 
   it("解析完成发终态事件：ready 且非 pending，URL 指向落盘文件", async () => {
@@ -336,6 +353,32 @@ describe("头像解析引擎行为", () => {
     await settle();
   });
 
+  it("手动选择 Tank吕建忠 保留候选姓名回查，不退回仅按 Tank 搜索", async () => {
+    providerState.impls.set("preferred:119", {
+      platform: "kuwo",
+      id: "119",
+      name: "Tank吕建忠",
+      avatar: "https://img3.kuwo.cn/star/starheads/500/tank.jpg",
+    });
+    imageState.downloads.set(
+      "https://img3.kuwo.cn/star/starheads/500/tank.jpg",
+      Buffer.from("image"),
+    );
+    imageState.stores.set("kuwo:119", { filename: "kuwo-119-good.jpg" });
+    const record = await applyArtistAvatarCandidate("Tank", {
+      platform: "kuwo",
+      id: "119",
+      name: "Tank吕建忠",
+    });
+    expect(providerState.hints.at(-1)).toEqual({ name: "Tank吕建忠", aliases: ["Tank"] });
+    expect(record).toMatchObject({
+      provider: "kuwo",
+      providerId: "119",
+      status: "ready",
+      locked: true,
+    });
+  });
+
   it("manual race：apply 抢占后，迟到的 auto 结果不得覆盖手动结果", async () => {
     const slowSearch = deferred<unknown>();
     providerState.impls.set("race", slowSearch.promise);
@@ -383,18 +426,32 @@ describe("头像解析引擎行为", () => {
     expect(unlocked).toMatchObject({ locked: false, provider: "netease", providerId: "7" });
     expect(providerState.calls.filter((c) => c.includes("lockme")).length).toBe(searchesBefore);
     expect(getArtistAvatarRow("lockme")?.fetched_at).toBe(0);
-    // 强制刷新：按已核验身份直取详情，不重发搜索
+    // 强制刷新重新核对作品，不再把旧自动身份当作可信来源
     imageState.downloads.set("https://p1.music.126.net/7.jpg", Buffer.from("auto2"));
     imageState.stores.set("netease:7", { filename: "netease-7-auto2.jpg" });
     providerState.impls.set("preferred:7", candidate("7"));
     const refreshed = await refreshArtistAvatar("lockme");
     expect(refreshed).toMatchObject({ status: "ready", locked: false });
     expect(getArtistAvatarRow("lockme")?.filename).toBe("netease-7-auto2.jpg");
-    expect(providerState.calls.some((c) => c.startsWith("preferred:netease:7"))).toBe(true);
-    // 刷新按 id 直取，不新增按名搜索（首次解析的那次除外）
+    expect(providerState.calls.some((c) => c.startsWith("preferred:netease:7"))).toBe(false);
     expect(providerState.calls.filter((c) => c.startsWith("search:lockme")).length).toBe(
-      searchesBefore,
+      searchesBefore + 1,
     );
+  });
+
+  it("Tank 刷新不复用旧错误 QQ 身份，并从数据库补齐作品证据", async () => {
+    state
+      .db!.prepare(
+        "INSERT INTO artist_avatars (key,name,platform,platform_id,source,revision) VALUES (?,?,?,?,?,?)",
+      )
+      .run("tank", "Tank", "qqmusic", "000AHwhu0Vhow6", "auto", 5);
+    const tracks = [{ title: "三国恋", album: { name: "Fighting！生存之道" }, duration: 246174 }];
+    evidence.tracks.mockReturnValueOnce(tracks as never[]);
+    providerState.impls.set("Tank", { candidates: [], ambiguous: true });
+    await refreshArtistAvatar("Tank");
+    expect(evidence.tracks).toHaveBeenCalledWith("Tank");
+    expect(providerState.calls).toContain("search:Tank");
+    expect(providerState.calls).not.toContain("preferred:qqmusic:000AHwhu0Vhow6");
   });
 
   it("known 身份直取失败回落按名搜索", async () => {

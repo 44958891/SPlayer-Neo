@@ -1,4 +1,3 @@
-/* eslint-disable vue/one-component-per-file -- 测试替身桩组件集中声明在本文件内，属测试脚手架而非业务组件，不拆分文件 */
 import { config, flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, nextTick, reactive } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";

@@ -1,5 +1,6 @@
-/* 共享 tooltip 视觉：STooltip / v-tooltip 指令浮层 / SSlider 进度音量气泡共用
-   颜色绑定主题令牌，浅深主题自动跟随；Artplayer 等宿主可复用类与变量 */
+/* 共享 tooltip 视觉令牌：悬停提示已移除后仅剩 SSlider 进度/音量气泡这类
+   非悬停载体使用，颜色绑定主题令牌，浅深主题自动跟随；
+   Artplayer 等宿主可复用类与变量 */
 
 :root {
   /* 背景：主题亮面板色（RGB 三通道） */
@@ -20,8 +21,6 @@
   --s-tooltip-padding: 5px 10px;
   /* 限宽：超出换行 */
   --s-tooltip-max-width: min(320px, calc(100vw - 16px));
-  /* 与触发元素的距离 */
-  --s-tooltip-offset: 8px;
 }
 
 /* 皮肤层：只负责视觉与长文换行，不含定位方案，任意定位载体可直接叠加 */
@@ -40,29 +39,4 @@
   overflow-wrap: anywhere;
   word-break: break-word;
   pointer-events: none;
-}
-
-/* 指令共享浮层私有层：fixed 定位 + 出入过渡 */
-.s-tooltip--fixed {
-  position: fixed;
-  top: 0;
-  left: 0;
-  opacity: 0;
-  transform: scale(0.96);
-  transition:
-    opacity 0.15s ease,
-    transform 0.15s ease;
-}
-
-.s-tooltip--fixed.s-tooltip--visible {
-  opacity: 1;
-  transform: scale(1);
-}
-
-/* 减弱动态效果偏好：去掉过渡只保留显隐 */
-@media (prefers-reduced-motion: reduce) {
-  .s-tooltip--fixed {
-    transition: none;
-    transform: none;
-  }
 }

@@ -6,6 +6,76 @@
  * 复合索引必须等 migrate 完成后由 MV_FAVORITES_INDEX_SQL 兜底补建
  */
 
+/**
+ * 歌手播放聚合表 DDL
+ *
+ * getTopArtists 的数据源：写入侧由 play_history 触发器增量维护，读侧走 rank 索引，
+ * 避免每次统计刷新都全量解析历史 track_json。artist_key 无类型声明以保留
+ * 旧 GROUP BY 的键类型身份（数值 id 与同名文本不合并）；dirty 只在删除/更新
+ * 历史后置位，下次读取时全量重建一次
+ */
+export const PLAY_ARTIST_STATS_DDL = `
+    CREATE TABLE IF NOT EXISTS play_artist_stats (
+      source TEXT NOT NULL,
+      artist_key,
+      artist_json TEXT NOT NULL,
+      track_json TEXT NOT NULL,
+      plays INTEGER NOT NULL,
+      last_started_at INTEGER NOT NULL,
+      PRIMARY KEY (source, artist_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_play_artist_stats_rank
+      ON play_artist_stats(plays DESC, last_started_at DESC);
+    CREATE TABLE IF NOT EXISTS play_stats_meta (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      artist_stats_dirty INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO play_stats_meta (id, artist_stats_dirty) VALUES (1, 0);
+  `;
+
+/**
+ * play_history 触发器
+ *
+ * INSERT 时按 json_each 展开歌手并 upsert 进聚合表（与旧 json_each 全扫查询同口径：
+ * 空白名跳过、歌手 id 缺省时按 ASCII 小写名分组、同组多次出现计数累加）；
+ * DELETE / UPDATE 无法廉价增量修正代表快照，只置脏标记，读取时重建
+ */
+export const PLAY_ARTIST_STATS_TRIGGER_SQL = `
+    CREATE TRIGGER IF NOT EXISTS trg_play_history_artist_ai
+    AFTER INSERT ON play_history
+    WHEN new.source != 'streaming'
+    BEGIN
+      INSERT INTO play_artist_stats (source, artist_key, artist_json, track_json, plays, last_started_at)
+      SELECT new.source,
+             COALESCE(json_extract(a.value, '$.id'), LOWER(json_extract(a.value, '$.name'))),
+             a.value,
+             new.track_json,
+             1,
+             new.started_at
+        FROM json_each(new.track_json, '$.artists') a
+       WHERE TRIM(COALESCE(json_extract(a.value, '$.name'), '')) != ''
+      ON CONFLICT(source, artist_key) DO UPDATE SET
+        plays = plays + 1,
+        last_started_at = MAX(last_started_at, excluded.last_started_at),
+        artist_json = CASE WHEN excluded.last_started_at >= last_started_at
+                           THEN excluded.artist_json ELSE artist_json END,
+        track_json = CASE WHEN excluded.last_started_at >= last_started_at
+                          THEN excluded.track_json ELSE track_json END;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_play_history_artist_ad
+    AFTER DELETE ON play_history
+    BEGIN
+      UPDATE play_stats_meta SET artist_stats_dirty = 1 WHERE id = 1;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_play_history_artist_au
+    AFTER UPDATE ON play_history
+    BEGIN
+      UPDATE play_stats_meta SET artist_stats_dirty = 1 WHERE id = 1;
+    END;
+  `;
+
 /** migrate 之前执行的建表语句 */
 export const SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS tracks (
@@ -270,6 +340,8 @@ export const SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_artist_avatars_platform
       ON artist_avatars(platform, platform_id);
 
+    ${PLAY_ARTIST_STATS_DDL}
+    ${PLAY_ARTIST_STATS_TRIGGER_SQL}
   `;
 
 /** mv_favorites 复合索引：migrate 之后执行，此时 source 列必已存在 */

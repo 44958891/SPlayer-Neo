@@ -1,4 +1,3 @@
-/* eslint-disable vue/one-component-per-file -- 页面挂载在同一文件声明替身组件 */
 import { config, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";

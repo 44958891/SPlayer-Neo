@@ -41,6 +41,7 @@ const { artistAvatars } = storeToRefs(libraryStore);
 const mode: Mode = route.name === "album-list" ? "album" : "artist";
 
 const sortMode = ref<SortMode>("default");
+const searchQuery = ref("");
 
 const sortOptions = computed<SSelectOption[]>(() => [
   { value: "default", label: t("songList.sort.default") },
@@ -73,7 +74,8 @@ const items = computed<CoverItem[]>(() => {
   } else if (sortMode.value === "trackCount") {
     list.sort((a, b) => b.trackCount - a.trackCount || a.title.localeCompare(b.title));
   }
-  return list;
+  const query = searchQuery.value.trim().toLowerCase();
+  return query ? list.filter((item) => item.title.toLowerCase().includes(query)) : list;
 });
 
 const config = computed(() =>
@@ -286,7 +288,7 @@ onBeforeUnmount(() => {
         <div class="flex items-baseline gap-4">
           <h1 class="text-3xl font-bold text-on-surface text-balance">{{ config.title }}</h1>
           <span
-            v-if="items.length > 0"
+            v-if="source.length > 0"
             class="flex items-center gap-1 text-sm text-on-surface-variant/50"
           >
             <component :is="config.countIcon" class="size-3.5" />
@@ -294,9 +296,28 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div
-          v-if="items.length > 0"
+          v-if="source.length > 0"
           class="flex items-center gap-2 text-sm text-on-surface-variant/70"
         >
+          <SInput
+            v-model="searchQuery"
+            :placeholder="t('common.search')"
+            :aria-label="
+              t(
+                mode === 'artist'
+                  ? 'library.artistSearchPlaceholder'
+                  : 'library.albumSearchPlaceholder',
+              )
+            "
+            clearable
+            round
+            class="w-40 focus-within:w-56"
+            data-search-input
+          >
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+            </template>
+          </SInput>
           <SButton
             v-if="mode === 'artist'"
             variant="secondary"
@@ -331,6 +352,7 @@ onBeforeUnmount(() => {
           :padding-x="20"
           :padding-bottom="24"
           @click="handleClick"
+          @contextmenu="contextItem = $event"
           @visible-change="handleVisibleChange"
         />
       </SContextMenu>
@@ -343,6 +365,12 @@ onBeforeUnmount(() => {
         :padding-bottom="24"
         @click="handleClick"
       />
+      <div
+        v-else-if="searchQuery.trim() && source.length > 0"
+        class="h-full flex items-center justify-center text-on-surface-variant/50"
+      >
+        {{ t(mode === "artist" ? "library.artistSearchEmpty" : "library.albumSearchEmpty") }}
+      </div>
       <div v-else class="h-full flex items-center justify-center">
         <div class="text-center text-on-surface-variant/50">
           <component :is="config.emptyIcon" class="size-12 mx-auto mb-3 opacity-30" />

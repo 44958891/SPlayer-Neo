@@ -341,12 +341,20 @@ export interface SongCacheSettings {
   sizeLimitGb: number;
 }
 
+/** 可重建图片缓存容量维护配置 */
+export interface ImageEvictionSettings {
+  /** 容量维护开关；false 关停自动淘汰 */
+  enabled: boolean;
+}
+
 /** 缓存配置 */
 export interface CacheSettings {
   /** 自定义缓存目录；null 使用默认 {userData}/app-data/cache */
   dir: string | null;
   /** 歌曲文件级缓存 */
   songCache: SongCacheSettings;
+  /** 封面/头像/背景可重建图片缓存的容量维护 */
+  imageEviction: ImageEvictionSettings;
 }
 
 /** 动态封面配置；仅无声视觉视频，后端校验无可播放音轨 */
@@ -450,7 +458,7 @@ export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
 export const normalizeUpdateChannel = (value: unknown, version: string): UpdateChannel => {
   if (value === "stable") return "stable";
   if (value === "beta") return "beta";
-  return /^\d+\.\d+\.\d+-beta(?:\.|$)/.test(version) ? "beta" : "stable";
+  return /^\d+\.\d+(?:\.\d+)?-beta(?:\.|$)/.test(version) ? "beta" : "stable";
 };
 
 /** 应用更新配置 */

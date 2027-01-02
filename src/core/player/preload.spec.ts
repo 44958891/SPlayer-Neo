@@ -67,7 +67,10 @@ vi.mock("@/stores/settings", () => ({
     },
   }),
 }));
-vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
+vi.mock("@/stores/status", () => ({
+  useStatusStore: () => mocks.status,
+  flushPersistedPosition: vi.fn(),
+}));
 vi.mock("@/stores/media", () => ({
   useMediaStore: () => ({
     ...mocks.media,

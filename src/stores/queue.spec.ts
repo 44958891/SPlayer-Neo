@@ -1,10 +1,25 @@
 import type { PlaybackContext, PlaybackQueueItem, Track } from "@shared/types/player";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const storage = vi.hoisted(() => ({
-  getItem: vi.fn(),
-  setItem: vi.fn(() => Promise.resolve()),
-}));
+const storage = vi.hoisted(() => {
+  const data = new Map<string, unknown>();
+  const ops: { op: string; key: string }[] = [];
+  const impl = {
+    data,
+    ops,
+    getItem: vi.fn(async (key: string) => (data.has(key) ? structuredClone(data.get(key)) : null)),
+    setItem: vi.fn(async (key: string, value: unknown) => {
+      ops.push({ op: "set", key });
+      data.set(key, structuredClone(value));
+    }),
+    removeItem: vi.fn(async (key: string) => {
+      ops.push({ op: "remove", key });
+      data.delete(key);
+    }),
+    keys: vi.fn(async () => [...data.keys()]),
+  };
+  return impl;
+});
 
 vi.mock("localforage", () => ({
   default: {
@@ -12,6 +27,14 @@ vi.mock("localforage", () => ({
   },
 }));
 
+// 固定走逐键回退路径，操作计数断言与 fake 存储的 setItem 调用一一对应
+vi.mock("./queueIdbCommit", () => ({
+  QUEUE_DB_NAME: "splayer",
+  QUEUE_STORE_NAME: "queue",
+  commitQueueWrites: async () => false,
+}));
+
+import { flushQueuePersistence, resetQueuePersistenceForTests } from "./queuePersistence";
 import {
   findTrackIndex,
   getTrack,
@@ -47,18 +70,29 @@ const entry = (id: string, playbackContext?: PlaybackContext): PlaybackQueueItem
   context: playbackContext,
 });
 
+/** 从存储中的清单与 chunk 还原持久化的队列 id 顺序 */
+const persistedIds = (): string[] => {
+  const manifest = storage.data.get("queue:manifest") as { order: number[] };
+  return manifest.order.map((seq) => {
+    const chunk = storage.data.get(`queue:chunk:${seq}`) as PlaybackQueueItem;
+    return chunk.track.id;
+  });
+};
+
 describe("queue", () => {
   beforeEach(() => {
     queueEntries.value = [];
-    storage.getItem.mockReset();
-    storage.setItem.mockClear();
+    storage.data.clear();
+    storage.ops.length = 0;
+    resetQueuePersistenceForTests();
   });
 
-  it("替换队列时复制输入", () => {
+  it("替换队列时复制输入", async () => {
     const input = [track("a"), track("b")];
 
     setQueue(input);
     input.push(track("c"));
+    await flushQueuePersistence();
 
     expect(queue.value.map(({ id }) => id)).toEqual(["a", "b"]);
     expect(storage.setItem).toHaveBeenCalled();
@@ -124,7 +158,9 @@ describe("queue", () => {
   });
 
   it("从持久化存储恢复队列", async () => {
-    storage.getItem.mockResolvedValueOnce([track("a"), track("b")]);
+    setQueue([track("a"), track("b")]);
+    await flushQueuePersistence();
+    queueEntries.value = [];
 
     await restoreQueue();
 
@@ -132,9 +168,7 @@ describe("queue", () => {
   });
 
   it("恢复时将旧 Track 队列包装为队列项", async () => {
-    storage.getItem
-      .mockResolvedValueOnce([{ ...track("a"), source: "netease" }])
-      .mockResolvedValueOnce(null);
+    storage.data.set("playList", [{ ...track("a"), source: "netease" }]);
 
     await restoreQueue();
 
@@ -144,10 +178,43 @@ describe("queue", () => {
   });
 
   it("恢复时保留队列项的播放来源名称", async () => {
-    storage.getItem.mockResolvedValueOnce([entry("a", context)]).mockResolvedValueOnce(null);
+    storage.data.set("playList", [entry("a", context)]);
 
     await restoreQueue();
 
     expect(queueEntries.value[0]?.context).toEqual(context);
+  });
+
+  it("操作按 chunk 与清单增量落盘", async () => {
+    const setKeys = () => storage.ops.filter((record) => record.op === "set").map(({ key }) => key);
+
+    setQueue([track("a"), track("b"), track("c")]);
+    await flushQueuePersistence();
+    expect(setKeys()).toHaveLength(4);
+
+    moveInQueue(0, 2);
+    await flushQueuePersistence();
+    expect(setKeys()).toEqual([
+      "queue:chunk:1",
+      "queue:chunk:2",
+      "queue:chunk:3",
+      "queue:manifest",
+      "queue:manifest",
+    ]);
+    expect(persistedIds()).toEqual(["b", "c", "a"]);
+
+    insertToQueue(track("d"), 1);
+    await flushQueuePersistence();
+    expect(setKeys()).toHaveLength(7);
+    expect(persistedIds()).toEqual(["b", "d", "c", "a"]);
+  });
+
+  it("重复 ID 的曲目在持久化中保持各自位置", async () => {
+    const duplicated = track("dup");
+
+    setQueue([track("x"), duplicated, duplicated]);
+    await flushQueuePersistence();
+
+    expect(persistedIds()).toEqual(["x", "dup", "dup"]);
   });
 });

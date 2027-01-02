@@ -96,6 +96,10 @@ export interface TaskbarLyricApi {
   onConfigChange: (callback: (config: TaskbarLyricSettings) => void) => () => void;
   /** 上报内容需要的实际窗口宽度 */
   setContentWidth: (width: number) => void;
+  /** 查询窗口当前实际可见状态 */
+  getVisibleState: () => Promise<boolean>;
+  /** 订阅窗口实际显隐变化（主进程 show/hide 低频事件权威下发） */
+  onVisibleState: (callback: (visible: boolean) => void) => () => void;
 }
 
 /** 灵动岛 API */

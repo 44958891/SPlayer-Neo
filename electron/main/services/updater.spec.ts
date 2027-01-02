@@ -150,14 +150,42 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     expect(updater.channel).toBe(expected === "stable" ? "latest" : "beta");
     expect(updater.allowPrerelease).toBe(expected === "beta");
     expect(updater.allowDowngrade).toBe(false);
+    // vi.resetModules 后模块重求值，需用同周期的动态导入比较类标识
+    const { PublicTagGitHubProvider: ProviderClass } = await import("./updaterPublicTagProvider");
     expect(mocks.feed.mock.calls).toEqual([
-      [{ provider: "github", owner: "44958891", repo: "SPlayer-Neo" }],
+      [
+        {
+          provider: "custom",
+          updateProvider: ProviderClass,
+          owner: "44958891",
+          repo: "SPlayer-Neo",
+        },
+      ],
     ]);
     expect(mocks.check).toHaveBeenCalledOnce();
     service.openDownloadPage();
     expect(mocks.open).toHaveBeenLastCalledWith(
-      "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.3.0",
+      "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.3",
     );
+  });
+
+  it("元数据展示公开版本号，发布页由归一化 tag 折叠回真实两段式标签", async () => {
+    const service = await import("./updater");
+    service.initUpdater();
+    // 底层返回的 tag 是 feed 归一化产物（v1.4.0-beta.2），需折叠回真实公开标签
+    mocks.check.mockResolvedValueOnce({
+      ...available,
+      updateInfo: { ...info, version: "1.4.0-beta.2", tag: "v1.4.0-beta.2" },
+    });
+    service.checkForUpdates(true);
+    await flushPromises();
+    expect(service.getUpdateState().meta).toEqual({
+      version: "1.4-beta.2",
+      releaseNotes: "notes",
+      releaseDate: "2026-09-30",
+      size: 10,
+      releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.4-beta.2",
+    });
   });
 
   it("检查期间切换 A→B→A，旧结果不展示且只检查最后通道", async () => {
@@ -254,7 +282,7 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     await flushPromises();
     expect(service.getUpdateState()).toMatchObject({
       phase: "available",
-      meta: { version: "1.4.0" },
+      meta: { version: "1.4" },
     });
   });
 
@@ -269,7 +297,7 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     expect(service.getUpdateState()).toMatchObject({
       phase: "error",
       error: { source: "download" },
-      meta: { version: "1.3.0" },
+      meta: { version: "1.3" },
     });
     service.checkForUpdates(false);
     expect(mocks.check).toHaveBeenCalledTimes(1);
@@ -391,8 +419,10 @@ describe("正式版 1.2.0 通道清单", () => {
     expect(updater.channel).toBe(expected === "stable" ? "latest" : "beta");
     expect(updater.allowPrerelease).toBe(expected === "beta");
     expect(updater.allowDowngrade).toBe(false);
+    const { PublicTagGitHubProvider: ProviderClass } = await import("./updaterPublicTagProvider");
     expect(mocks.feed).toHaveBeenCalledWith({
-      provider: "github",
+      provider: "custom",
+      updateProvider: ProviderClass,
       owner: "44958891",
       repo: "SPlayer-Neo",
     });
@@ -417,8 +447,8 @@ describe("正式版 1.2.0 通道清单", () => {
       channel: "beta",
       phase: "available",
       meta: {
-        version: "1.2.0",
-        releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.2.0",
+        version: "1.2",
+        releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.2",
       },
     });
   });
@@ -441,9 +471,37 @@ describe("正式版 1.2.0 通道清单", () => {
       channel: "stable",
       phase: "available",
       meta: {
-        version: "1.2.0",
-        releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.2.0",
+        version: "1.2",
+        releaseUrl: "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.2",
       },
     });
+  });
+});
+
+describe("发布页 scheme 防护", () => {
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { ...platformDescriptor, value: "win32" });
+    vi.resetModules();
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", platformDescriptor);
+  });
+
+  it("safeReleaseUrl 仅放行 https，异常协议与缺失值回退内置发布页", async () => {
+    const { safeReleaseUrl } = await import("./updater");
+    expect(safeReleaseUrl("https://github.com/44958891/SPlayer-Neo/releases/tag/v1.3.0")).toBe(
+      "https://github.com/44958891/SPlayer-Neo/releases/tag/v1.3.0",
+    );
+    for (const bad of [
+      "javascript:alert(1)",
+      "file:///C:/Windows/explorer.exe",
+      "http://mirror.example/release",
+      "not a url",
+      undefined,
+    ]) {
+      expect(safeReleaseUrl(bad)).toBe("https://github.com/44958891/SPlayer-Neo/releases");
+    }
+    expect(mocks.open).not.toHaveBeenCalled();
   });
 });

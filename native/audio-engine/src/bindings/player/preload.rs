@@ -121,13 +121,32 @@ impl AudioPlayer {
         let inner = Arc::clone(&self.inner);
         let token = inner.lock().load_token_handle().load(Ordering::Acquire);
         tokio::task::spawn_blocking(move || {
+            // 短锁快照代次与解码基准后立即放锁
+            let seek_base = {
+                let player = inner.lock();
+                if !player.is_load_token_current(token)
+                    || player.preload.id.as_deref() != Some(&id)
+                {
+                    return Ok(false);
+                }
+                player.seek_base()
+            };
+            // 锁外读取并校验约 25MB 声部文件，期间控制 IPC 不被阻塞
+            let loaded = crate::decoder::stems::StemWindow::load(
+                &window.path,
+                window.start_seconds - seek_base,
+                window.frames,
+            )
+            .into_napi()?;
+            // 短锁内复核代次、槽位与解码基准，读盘期间状态已变化则放弃提交
             let player = inner.lock();
-            if !player.is_load_token_current(token) || player.preload.id.as_deref() != Some(&id) {
+            if !player.is_load_token_current(token)
+                || player.preload.id.as_deref() != Some(&id)
+                || player.seek_base() != seek_base
+            {
                 return Ok(false);
             }
-            player
-                .install_stems(&window.path, window.start_seconds, window.frames, &source)
-                .into_napi()
+            Ok(player.install_stems(loaded, &source))
         })
         .await
         .map_err(|error| Error::from_reason(error.to_string()))?

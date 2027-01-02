@@ -125,6 +125,8 @@ fn validate(session: &mut Session, request: &Request) -> Result<()> {
         let (_, samples) = outputs[index].try_extract_tensor::<f32>()?;
         let reference = reference.as_array().context("模型校验格式错误")?;
         ensure!(reference.len() == 128, "模型校验长度错误");
+        // 空输出张量会使采样索引计算 usize 下溢，先拒绝再校验
+        ensure!(!samples.is_empty(), "模型校验输出为空");
         for (at, value) in reference.iter().enumerate() {
             let expected = value.as_f64().context("模型校验值错误")? as f32;
             let actual = samples[at * (samples.len() - 1) / 127];

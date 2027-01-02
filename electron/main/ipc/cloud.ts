@@ -11,8 +11,9 @@ const PROGRESS_THROTTLE_MS = 200;
 
 /** 注册云盘上传相关 IPC */
 export const registerCloudIpc = (): void => {
+  const selectedSongs = new Map<number, Set<string>>();
   // 弹出文件选择器,返回选中歌曲的路径/名称/大小
-  ipcMain.handle("cloud:pickSongs", async (): Promise<PickedSong[]> => {
+  ipcMain.handle("cloud:pickSongs", async (event): Promise<PickedSong[]> => {
     const result = await dialog.showOpenDialog({
       title: "选择要上传的歌曲",
       properties: ["openFile", "multiSelections"],
@@ -28,6 +29,13 @@ export const registerCloudIpc = (): void => {
         cloudLog.warn(`读取文件信息失败: ${filePath}`, err);
       }
     }
+    const authorized = selectedSongs.get(event.sender.id) ?? new Set<string>();
+    for (const song of songs) authorized.add(song.path);
+    while (authorized.size > 5000) authorized.delete(authorized.values().next().value!);
+    if (!selectedSongs.has(event.sender.id)) {
+      event.sender.once("destroyed", () => selectedSongs.delete(event.sender.id));
+    }
+    selectedSongs.set(event.sender.id, authorized);
     return songs;
   });
 
@@ -37,6 +45,8 @@ export const registerCloudIpc = (): void => {
     async (event, filePath: string, uploadId: string): Promise<CloudUploadResult> => {
       let lastEmit = 0;
       try {
+        if (!selectedSongs.get(event.sender.id)?.has(filePath))
+          throw new Error("上传文件未经当前窗口选择授权");
         const res = await uploadCloudSong(filePath, ({ stage, loaded, total }) => {
           const now = Date.now();
           // uploading 中间帧节流;首帧(loaded 为 0)与完成帧(loaded≥total)始终放行

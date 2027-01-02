@@ -33,6 +33,11 @@ const anchor = ref<"left" | "right">("left");
 const taskbarIsLight = ref(false);
 const isHovered = ref(false);
 const maxLayoutWidth = ref(400);
+/** 主进程 show/hide 事件下发的窗口实际可见状态 */
+const windowVisibleIpc = ref(true);
+/** 页面可见状态（document.hidden），与主进程事件取与作为最终门控 */
+const docVisible = ref(document.visibilityState !== "hidden");
+const windowVisible = computed(() => windowVisibleIpc.value && docVisible.value);
 const wrapperRef = ref<HTMLElement | null>(null);
 let hoverLeaveTimer: number | null = null;
 let widthReportRaf = 0;
@@ -114,6 +119,7 @@ const setContentHovered = (hovered: boolean): void => {
 const { track, lyric, primaryIndex, playing } = useNowPlayingSync({
   pickIndex: pickPrimaryIndex,
   logTag: "taskbar-lyric",
+  isVisible: windowVisible,
 });
 
 const currentLine = computed<LyricLine | null>(() => {
@@ -194,7 +200,13 @@ const handleFocusMain = (): void => {
 
 const unsubscribers: Array<() => void> = [];
 
+/** 同步页面可见状态，与主进程显隐事件共同构成最终门控 */
+const syncDocVisibility = (): void => {
+  docVisible.value = document.visibilityState !== "hidden";
+};
+
 onMounted(async () => {
+  document.addEventListener("visibilitychange", syncDocVisibility);
   try {
     const saved = (await window.api.config.get("taskbarLyric")) as TaskbarLyricSettings | null;
     if (saved) Object.assign(config, saved);
@@ -204,7 +216,18 @@ onMounted(async () => {
     console.error("[taskbar-lyric] load config failed", error);
   }
 
+  // 订阅后才查询初始状态，避免查询与事件之间的状态缺口
+  window.api.taskbarLyric
+    .getVisibleState()
+    .then((visible) => {
+      windowVisibleIpc.value = visible;
+    })
+    .catch(() => {});
+
   unsubscribers.push(
+    window.api.taskbarLyric.onVisibleState((visible) => {
+      windowVisibleIpc.value = visible;
+    }),
     window.api.taskbarLyric.onLayout((data) => {
       anchor.value = data.anchor;
       taskbarIsLight.value = data.isLight;
@@ -231,6 +254,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", syncDocVisibility);
   if (widthReportRaf) cancelAnimationFrame(widthReportRaf);
   if (hoverLeaveTimer !== null) {
     window.clearTimeout(hoverLeaveTimer);
@@ -295,6 +319,8 @@ onBeforeUnmount(() => {
               :line="item.line"
               :text="item.text"
               :word-by-word="config.wordByWord && !!item.line"
+              :playing="playing"
+              :visible="windowVisible"
               :anchor="anchor"
             />
           </div>

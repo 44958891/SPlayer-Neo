@@ -1,4 +1,3 @@
-/* eslint-disable vue/one-component-per-file -- 回归在同一文件声明缓存宿主与占位页替身 */
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, KeepAlive, nextTick, type Component, type Ref } from "vue";
 import { createMemoryHistory, createRouter, RouterView, type Router } from "vue-router";

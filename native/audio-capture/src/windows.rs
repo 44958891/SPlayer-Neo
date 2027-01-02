@@ -133,6 +133,10 @@ impl WindowsBackend {
     fn capture_loop(&self, sink: &mut CaptureSink) -> Result<(), BackendError> {
         let deadline = Instant::now() + Duration::from_millis(self.duration_ms as u64);
         loop {
+            // 每轮唤醒（含超时分支）都先复核取消标志，静音流不触发事件时取消也能及时生效
+            if self.cancelled.load(Ordering::Acquire) {
+                break;
+            }
             let wait = unsafe {
                 WaitForMultipleObjects(&[self.audio_event, self.cancel_event], false, 200)
             };

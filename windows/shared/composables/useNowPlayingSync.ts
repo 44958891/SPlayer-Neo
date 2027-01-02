@@ -12,11 +12,31 @@ let currentNowPlayingMs = 0;
 
 export const getNowPlayingCurrentMs = (): number => currentNowPlayingMs;
 
+/** 时间源变化监听器 */
+const timeListeners = new Set<() => void>();
+
+/**
+ * 订阅播放时间源变化（seek 锚点重置 / 5Hz 同步 / RAF 插值更新后触发）
+ * @param listener - 时间变化回调，供动画循环未运行时的单帧渲染使用
+ * @returns 取消订阅函数
+ */
+export const onNowPlayingTimeChanged = (listener: () => void): (() => void) => {
+  timeListeners.add(listener);
+  return () => timeListeners.delete(listener);
+};
+
+/** 通知所有时间源监听者 */
+const notifyTimeChanged = (): void => {
+  for (const listener of timeListeners) listener();
+};
+
 export interface NowPlayingSyncOptions {
   /** 选择当前主行索引的算法 */
   pickIndex: (lyric: LyricLine[], time: number) => number;
   /** 日志 / 错误前缀 */
   logTag: string;
+  /** 窗口实际可见状态；为 false 时暂停 RAF 插值循环，恢复可见时补算一帧并续跑 */
+  isVisible?: Ref<boolean>;
 }
 
 export interface NowPlayingSync {
@@ -54,6 +74,7 @@ export const useNowPlayingSync = (options: NowPlayingSyncOptions): NowPlayingSyn
     // currentNowPlayingMs 始终是「叠加 offset 后的歌词时间」，与 syncOnce 保持一致
     currentNowPlayingMs = anchorPos + lyricOffsetMs;
     anchorInitialized = true;
+    notifyTimeChanged();
   };
 
   // 倍速变化：先按旧 speed 把锚点推到当前再换挡，避免视觉跳变
@@ -97,17 +118,35 @@ export const useNowPlayingSync = (options: NowPlayingSyncOptions): NowPlayingSyn
     currentNowPlayingMs = next + lyricOffsetMs;
     const idx = pickIndex(lyric.value, currentNowPlayingMs);
     if (idx !== primaryIndex.value) primaryIndex.value = idx;
+    notifyTimeChanged();
   };
 
   const tick = (): void => {
     syncOnce();
-    rafId = playing.value ? requestAnimationFrame(tick) : null;
+    rafId =
+      playing.value && (options.isVisible?.value ?? true) ? requestAnimationFrame(tick) : null;
   };
 
   const kickTick = (): void => {
     if (rafId !== null) return;
+    // 窗口隐藏时不申请帧，恢复可见由显隐 watch 补算续跑
+    if (options.isVisible && !options.isVisible.value) return;
     rafId = requestAnimationFrame(tick);
   };
+
+  // 窗口实际显隐：隐藏时立即停帧，恢复可见时补算一帧并按需续跑
+  watch(
+    () => options.isVisible?.value ?? true,
+    (visible) => {
+      if (visible) {
+        syncOnce();
+        kickTick();
+      } else if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    },
+  );
 
   const unsubscribers: Array<() => void> = [];
 

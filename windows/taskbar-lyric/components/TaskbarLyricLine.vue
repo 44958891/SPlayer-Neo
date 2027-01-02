@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import type { LyricLine } from "@shared/types/lyrics";
 import { getWordSweepProgress } from "lyric-kit";
-import { getNowPlayingCurrentMs } from "@windows/shared/composables/useNowPlayingSync";
+import {
+  getNowPlayingCurrentMs,
+  onNowPlayingTimeChanged,
+} from "@windows/shared/composables/useNowPlayingSync";
 
 const props = withDefaults(
   defineProps<{
     line?: LyricLine;
     text?: string;
     wordByWord?: boolean;
+    /** 是否播放中——暂停时停止申请动画帧 */
+    playing?: boolean;
+    /** 窗口实际可见状态（主进程 show/hide 事件下发）——隐藏时停止申请动画帧 */
+    visible?: boolean;
     anchor?: "left" | "right";
   }>(),
-  { wordByWord: false, anchor: "left" },
+  { wordByWord: false, playing: false, visible: true, anchor: "left" },
 );
 
 const useKaraoke = computed(() => props.wordByWord && !!props.line);
@@ -79,14 +86,30 @@ let resizeObserver: ResizeObserver | null = null;
 let rafId = 0;
 let lastTransform = "";
 let lastWordProgress: string[] = [];
+let offTimeChanged: (() => void) | null = null;
 
+/** 重置视觉缓存：滚动平移与逐字进度下次渲染必然重写，词节点集合保持不变 */
 const resetRenderCache = (): void => {
   lastTransform = "";
   lastWordProgress = [];
+};
+
+/** 仅行更换时连词节点集合一起重置，随模板重建重新收集 */
+const resetLineRenderState = (): void => {
+  resetRenderCache();
   wordRefs.length = 0;
 };
 
-const renderFrame = (): void => {
+/** 是否存在逐帧动画需求：逐字高亮（需带词时间的行）或带行的溢出滚动进行中 */
+const needsContinuousFrames = (): boolean =>
+  useKaraoke.value || (overflowPx.value > 0 && !!props.line);
+
+/** 是否允许申请动画帧：窗口可见、播放中且存在逐帧动画需求 */
+const canAnimate = (): boolean => props.visible && props.playing && needsContinuousFrames();
+
+/** 渲染单帧：按当前时间源刷新滚动平移与逐字进度，不申请下一帧 */
+const renderOnce = (): void => {
+  if (!props.visible) return;
   const currentMs = getNowPlayingCurrentMs();
 
   if (contentRef.value) {
@@ -108,35 +131,107 @@ const renderFrame = (): void => {
       }
     }
   }
+};
 
+/** 动画帧回调：门控不满足时停在当前帧并退出循环，否则渲染并自续 */
+const renderFrame = (): void => {
+  if (!canAnimate()) {
+    rafId = 0;
+    return;
+  }
+  renderOnce();
   rafId = requestAnimationFrame(renderFrame);
+};
+
+/** 启动动画循环（已在跑或门控不满足时跳过） */
+const startRenderLoop = (): void => {
+  if (rafId === 0 && canAnimate()) rafId = requestAnimationFrame(renderFrame);
+};
+
+/** 停止动画循环 */
+const stopRenderLoop = (): void => {
+  if (rafId !== 0) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+};
+
+/** 时间源变化（seek / 歌词偏移 / 5Hz 锚点）：循环未跑时补渲染一帧，该跑未跑则续跑 */
+const handleTimeChanged = (): void => {
+  // 循环运行中由帧回调负责渲染，避免同一帧重复渲染
+  if (rafId !== 0) return;
+  if (canAnimate()) {
+    startRenderLoop();
+    return;
+  }
+  renderOnce();
 };
 
 watch(
   () => props.line,
   () => {
-    resetRenderCache();
-    nextTick(measure);
+    resetLineRenderState();
+    nextTick(() => {
+      measure();
+      renderOnce();
+      startRenderLoop();
+    });
   },
 );
 watch(
   () => props.text,
-  () => nextTick(measure),
+  () =>
+    nextTick(() => {
+      measure();
+      renderOnce();
+    }),
+);
+watch(overflowPx, () => {
+  resetRenderCache();
+  renderOnce();
+  if (canAnimate()) startRenderLoop();
+  else stopRenderLoop();
+});
+watch(
+  () => props.wordByWord,
+  () => {
+    resetRenderCache();
+    // 等模板按新开关重建（或清理）词节点后再补一帧，避免引用到旧节点
+    nextTick(() => {
+      renderOnce();
+      if (canAnimate()) startRenderLoop();
+      else stopRenderLoop();
+    });
+  },
+);
+/** 播放或可见状态翻转：恢复补一帧并续跑，暂停停在最后一帧，隐藏仅停帧 */
+watch(
+  () => [props.visible, props.playing],
+  ([visible, playing]) => {
+    if (visible && playing) {
+      renderOnce();
+      startRenderLoop();
+    } else {
+      stopRenderLoop();
+      renderOnce();
+    }
+  },
 );
 
 onMounted(() => {
+  offTimeChanged = onNowPlayingTimeChanged(handleTimeChanged);
   resizeObserver = new ResizeObserver(measure);
   if (wrapperRef.value) resizeObserver.observe(wrapperRef.value);
   if (contentRef.value) resizeObserver.observe(contentRef.value);
   measure();
-  rafId = requestAnimationFrame(renderFrame);
+  renderOnce();
+  startRenderLoop();
 });
 
 onBeforeUnmount(() => {
-  if (rafId !== 0) {
-    cancelAnimationFrame(rafId);
-    rafId = 0;
-  }
+  stopRenderLoop();
+  offTimeChanged?.();
+  offTimeChanged = null;
   resizeObserver?.disconnect();
   resizeObserver = null;
 });

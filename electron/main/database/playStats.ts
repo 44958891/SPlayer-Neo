@@ -4,6 +4,7 @@
 
 import { getDb, isDbOpen } from "./index";
 import { libraryLog } from "@main/utils/logger";
+import { isPlayArtistStatsStale, rebuildPlayArtistStats } from "./playStatsAggregate";
 import type { Artist, Track } from "@shared/types/player";
 import type {
   PlayEventInput,
@@ -269,23 +270,21 @@ export const getTopAlbums = (limit: number): TopAlbum[] => {
 
 /**
  * 取本地与在线来源中最常播放的歌手
+ *
+ * 读增量维护的聚合表而非全量扫描历史 JSON；历史被删除/更新过时先重建一次
  * @param limit - 取前 N 条
  * @returns 歌手播放排行
  */
 export const getTopArtists = (limit: number): TopArtist[] => {
   try {
-    const rows = getDb()
+    const db = getDb();
+    if (isPlayArtistStatsStale(db)) rebuildPlayArtistStats(db);
+    const rows = db
       .prepare(
-        `SELECT track_json, artist.value AS artist_json, COUNT(*) AS plays
-         FROM play_history, json_each(play_history.track_json, '$.artists') artist
-         WHERE play_history.source != 'streaming'
-           AND TRIM(COALESCE(json_extract(artist.value, '$.name'), '')) != ''
-         GROUP BY play_history.source,
-                  COALESCE(
-                    json_extract(artist.value, '$.id'),
-                    LOWER(json_extract(artist.value, '$.name'))
-                  )
-         ORDER BY plays DESC, MAX(started_at) DESC
+        `SELECT artist_json, track_json, plays
+         FROM play_artist_stats
+         WHERE source != 'streaming'
+         ORDER BY plays DESC, last_started_at DESC
          LIMIT ?`,
       )
       .all(limit) as {

@@ -34,6 +34,8 @@ describe("normalizeUpdateChannel", () => {
     );
 
     it.each([
+      ["1.4-beta.2", "beta"],
+      ["1.4", "stable"],
       ["1.1.0-beta.9", "beta"],
       ["1.2.0-beta", "beta"],
       ["1.2.0-beta.10", "beta"],

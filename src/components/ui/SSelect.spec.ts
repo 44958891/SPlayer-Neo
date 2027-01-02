@@ -1,5 +1,5 @@
 import { config, enableAutoUnmount, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { defineComponent, h, markRaw, nextTick } from "vue";
 import {
   SelectContent,
@@ -98,20 +98,11 @@ describe("SSelect 装饰图标", () => {
     const items = Array.from(body.querySelectorAll('[role="option"]'));
     expect(items).toHaveLength(2);
     const [iconed, plain] = items;
-    // 原 title 已迁移为 v-tooltip：hover 后共享浮层显示同一标签，且无原生 title
-    vi.useFakeTimers();
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 1;
-    });
+    // 悬停提示已移除：选项无原生 title，hover 后也不出现任何共享提示层
     iconed.dispatchEvent(new Event("mouseenter"));
-    vi.advanceTimersByTime(300);
-    expect(document.getElementById("s-tooltip-layer")?.textContent).toBe("臻品母带");
     expect(iconed.getAttribute("title")).toBeNull();
-    iconed.dispatchEvent(new Event("mouseleave"));
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    document.getElementById("s-tooltip-layer")?.remove();
+    expect(document.getElementById("s-tooltip-layer")).toBeNull();
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(0);
     const icon = iconed.querySelector("svg.fake-quality-icon");
     expect(icon).not.toBeNull();
     expect(icon?.previousElementSibling).toBeNull();

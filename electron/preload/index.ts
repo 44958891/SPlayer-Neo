@@ -551,6 +551,11 @@ const api = {
   },
   taskbarLyric: {
     setContentWidth: (width: number) => ipcRenderer.send("taskbarLyric:setContentWidth", width),
+    // 查询窗口当前实际可见状态
+    getVisibleState: (): Promise<boolean> => ipcRenderer.invoke("taskbarLyric:getVisibleState"),
+    // 订阅窗口实际显隐变化（主进程 show/hide 低频事件权威下发）
+    onVisibleState: (callback: (visible: boolean) => void) =>
+      subscribe<boolean>("taskbarLyric:visibleState", callback),
     // 订阅布局变化（锚定方向、是否居中、系统类型、任务栏主题）
     onLayout: (
       callback: (data: {
@@ -844,6 +849,9 @@ const api = {
     pickDir: () => ipcRenderer.invoke("cache:pickDir"),
     // 还原默认缓存目录
     resetDir: () => ipcRenderer.invoke("cache:resetDir"),
+    // 上报当前活动背景图（cache:// URL 或 backgrounds 内路径），容量维护永不删除；null 解除
+    setActiveBackground: (src: string | null): Promise<boolean> =>
+      ipcRenderer.invoke("cache:setActiveBackground", src),
     // 单曲文件缓存运行时
     song: {
       // 命中查询：返回本地绝对路径或 null
@@ -1070,9 +1078,8 @@ const api = {
     getClientConfigParams: () => ipcRenderer.invoke("mcp:getClientConfigParams"),
     // 检测 Agent
     detectAgents: () => ipcRenderer.invoke("mcp:detectAgents"),
-    // 注入 Agent 配置
-    injectAgentConfig: (agentId: string, params: any) =>
-      ipcRenderer.invoke("mcp:injectAgentConfig", agentId, params),
+    // 注入 Agent 配置（连接参数由主进程权威提供）
+    injectAgentConfig: (agentId: string) => ipcRenderer.invoke("mcp:injectAgentConfig", agentId),
     // 订阅 MCP 服务状态变化
     onStatus: (callback: (status: McpStatus) => void) => {
       ipcRenderer.removeAllListeners("mcp:status");

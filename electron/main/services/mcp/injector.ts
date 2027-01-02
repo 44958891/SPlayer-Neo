@@ -156,7 +156,24 @@ export const detectMcpAgents = async (): Promise<McpAgentApp[]> => {
 };
 
 /**
+ * 校验注入参数：端口必须是 1–65535 的整数、密钥非空，
+ * 防止非数值端口把额外内容带进 TOML/JSON 写入
+ * @param params - 来自主进程权威配置的连接参数
+ */
+const assertValidParams = (params: McpClientConfigParams): void => {
+  if (!Number.isInteger(params.port) || params.port < 1 || params.port > 65535) {
+    throw new Error(`Invalid MCP port: ${params.port}`);
+  }
+  if (typeof params.accessKey !== "string" || params.accessKey.length === 0) {
+    throw new Error("Invalid MCP access key");
+  }
+};
+
+/**
  * 将 SPlayer-Next 的 MCP 配置注入到目标 Agent 中
+ * @param agentId - 目标 Agent 标识
+ * @param params - 来自主进程权威配置的连接参数（ipc 层取自 getMcpClientConfigParams）
+ * @returns 是否写入成功
  */
 export const injectMcpAgentConfig = async (
   agentId: string,
@@ -169,6 +186,7 @@ export const injectMcpAgentConfig = async (
   if (agent.injectable === false) {
     throw new Error(`Automatic configuration is not supported for ${agent.name}`);
   }
+  assertValidParams(params);
 
   const configPath = agent.getConfigPath();
 

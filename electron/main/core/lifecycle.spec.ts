@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   stopStreaming: vi.fn(),
   shutdownMedia: vi.fn(),
   disposeUpdater: vi.fn(),
+  stopImageCache: vi.fn(),
+  flushStorage: vi.fn(),
   closeDatabase: vi.fn(),
 }));
 
@@ -29,6 +31,10 @@ vi.mock("@main/services/streaming/playback", () => ({
   stopStreamingPlayback: mocks.stopStreaming,
 }));
 vi.mock("@main/services/updater", () => ({ disposeUpdater: mocks.disposeUpdater }));
+vi.mock("@main/services/imageCacheEviction", () => ({
+  stopImageCacheEviction: mocks.stopImageCache,
+}));
+vi.mock("@main/plugins/storage", () => ({ flushAllPluginStorage: mocks.flushStorage }));
 vi.mock("@main/utils/logger", () => ({ coreLog: { info: vi.fn(), error: vi.fn() } }));
 vi.mock("@main/utils/lifecycle", () => ({ isAppQuitting: () => mocks.quitting }));
 
@@ -61,6 +67,8 @@ beforeEach(() => {
   record(mocks.stopStreaming, "流媒体播放会话");
   record(mocks.shutdownMedia, "系统媒体");
   record(mocks.disposeUpdater, "更新服务");
+  record(mocks.stopImageCache, "图片缓存维护");
+  record(mocks.flushStorage, "插件存储落盘");
   record(mocks.closeDatabase, "数据库");
 });
 
@@ -85,6 +93,8 @@ describe("应用退出流程", () => {
       "流媒体播放会话",
       "系统媒体",
       "更新服务",
+      "图片缓存维护",
+      "插件存储落盘",
       "数据库",
     ]);
     expect(mocks.app.quit).toHaveBeenCalledTimes(1);

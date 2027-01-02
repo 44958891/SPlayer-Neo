@@ -33,7 +33,7 @@ const actualFallback = computed(() => (props.type === "artist" ? artistFallback 
     class="cursor-pointer group rounded-xl transition-colors duration-300"
     :class="type !== 'artist' ? 'hover:bg-primary/10' : ''"
     @click="$emit('click')"
-    @contextmenu.stop.prevent="$emit('contextmenu')"
+    @contextmenu="$emit('contextmenu')"
   >
     <!-- 封面 -->
     <div class="relative overflow-hidden group-hover:will-change-transform" :class="coverRounded">

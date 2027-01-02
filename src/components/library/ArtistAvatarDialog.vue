@@ -3,6 +3,7 @@
  * 歌手头像对话框
  *
  * batch 模式：为曲库中缺头像的歌手批量匹配官方头像，逐个生效，可随时停止；
+ *   行内"手动选择"切到该歌手的单个编辑视图，返回批量时进度与在途结果原样保留；
  * single 模式：单个歌手更换头像——官方候选（按身份应用）、本地图片、锁定/解锁与刷新
  */
 import type { ArtistSummary } from "@shared/types/library";
@@ -28,6 +29,8 @@ import IconLucideCircleCheck from "~icons/lucide/check-circle-2";
 import IconLucideCircleAlert from "~icons/lucide/alert-circle";
 import IconLucideSquare from "~icons/lucide/square";
 import IconLucidePlay from "~icons/lucide/play";
+import IconLucideImagePlus from "~icons/lucide/image-plus";
+import IconLucideArrowLeft from "~icons/lucide/arrow-left";
 
 const props = defineProps<{
   /** 是否打开 */
@@ -131,11 +134,29 @@ watch(settledCount, (count) => {
   }
 });
 
+/** batch 行内手动编辑的歌手（null=批量列表视图） */
+const manualArtist = ref<string | null>(null);
+
+/** 当前手动编辑的歌手：single 模式取 props，batch 行内手动入口取内部状态 */
+const editingArtist = computed(() =>
+  props.mode === "single" ? (props.artistName ?? null) : manualArtist.value,
+);
+
+/** batch 行内进入手动编辑：只切换编辑视图，不取消批量队列，进度与订阅保持 */
+const openManualEdit = (name: string): void => {
+  if (manualArtist.value === name) return;
+  manualArtist.value = name;
+  loadCandidates();
+};
+
+/** 返回批量列表：批量任务、快照与已结算进度原样保留 */
+const backToBatch = (): void => {
+  manualArtist.value = null;
+};
+
 /** 单个歌手的记录 */
 const singleRecord = computed(() =>
-  props.mode === "single" && props.artistName
-    ? libraryStore.getArtistAvatarRecord(props.artistName)
-    : undefined,
+  editingArtist.value ? libraryStore.getArtistAvatarRecord(editingArtist.value) : undefined,
 );
 
 /** 候选列表与加载态 */
@@ -157,8 +178,14 @@ const runAction = async (action: () => Promise<void>): Promise<void> => {
   actionBusy.value = true;
   try {
     await action();
-  } catch {
-    toast.error(t("library.artistAvatar.toastActionFailed"));
+  } catch (error) {
+    toast.error(
+      t(
+        error instanceof Error && error.message === "NETWORK_ERROR"
+          ? "library.artistAvatar.tagNetwork"
+          : "library.artistAvatar.toastActionFailed",
+      ),
+    );
   } finally {
     actionBusy.value = false;
   }
@@ -166,20 +193,21 @@ const runAction = async (action: () => Promise<void>): Promise<void> => {
 
 /**
  * 拉取候选（排除当前已用来源）；响应按歌手快照与代次校验，不覆盖已切换歌手的列表
+ * （single 模式与 batch 行内手动编辑共用）
  */
 const loadCandidates = async (): Promise<void> => {
-  if (props.mode !== "single" || !props.artistName || actionBusy.value) return;
+  if (!editingArtist.value || actionBusy.value) return;
   const token = ++candidateToken;
-  const name = props.artistName;
+  const name = editingArtist.value;
   candidatesLoading.value = true;
   candidatesError.value = false;
   try {
     const exclude = singleRecord.value?.providerId ? [singleRecord.value.providerId] : [];
     const list = await getCandidates(name, exclude);
-    if (token !== candidateToken || props.artistName !== name || !props.open) return;
+    if (token !== candidateToken || editingArtist.value !== name || !props.open) return;
     candidates.value = list;
   } catch {
-    if (token !== candidateToken || props.artistName !== name) return;
+    if (token !== candidateToken || editingArtist.value !== name) return;
     candidatesError.value = true;
     candidates.value = [];
   } finally {
@@ -190,14 +218,14 @@ const loadCandidates = async (): Promise<void> => {
 /** 应用候选：主进程按身份重取并锁定 */
 const handleApplyCandidate = (candidate: ArtistAvatarCandidate): void => {
   runAction(async () => {
-    const name = props.artistName;
+    const name = editingArtist.value;
     if (!name) return;
     applyingKey.value = candidate.platform + ":" + candidate.id;
     try {
       const record = await applyCandidate(name, candidate);
       if (record) {
         toast.success(t("library.artistAvatar.toastApplied"));
-        if (props.artistName === name && props.open) loadCandidates();
+        if (editingArtist.value === name && props.open) loadCandidates();
       }
     } finally {
       applyingKey.value = "";
@@ -212,7 +240,7 @@ const platformLabel = (platform: ArtistAvatarCandidate["platform"]): string =>
 /** 从本地文件选择（主进程弹选择器，图片复制进持久目录并锁定） */
 const handlePickLocal = (): void => {
   runAction(async () => {
-    const name = props.artistName;
+    const name = editingArtist.value;
     if (!name) return;
     const record = await pickLocalImage(name);
     if (record) toast.success(t("library.artistAvatar.toastApplied"));
@@ -222,7 +250,7 @@ const handlePickLocal = (): void => {
 /** 刷新：自动结果不覆盖手动锁定记录 */
 const handleRefresh = (): void => {
   runAction(async () => {
-    const name = props.artistName;
+    const name = editingArtist.value;
     if (!name) return;
     const record = await refreshRecord(name);
     if (!record) {
@@ -236,14 +264,14 @@ const handleRefresh = (): void => {
           : t("library.artistAvatar.toastRefreshMiss"),
       );
     }
-    if (props.artistName === name && props.open) loadCandidates();
+    if (editingArtist.value === name && props.open) loadCandidates();
   });
 };
 
 /** 锁定/解锁 */
 const handleToggleLock = (): void => {
   runAction(async () => {
-    const name = props.artistName;
+    const name = editingArtist.value;
     if (!name) return;
     const next = !(singleRecord.value?.locked ?? false);
     const record = await setLocked(name, next);
@@ -255,11 +283,22 @@ const handleToggleLock = (): void => {
   });
 };
 
+/** 对话框标题：batch 行内手动编辑时切为该歌手的单个更换标题 */
+const dialogTitle = computed(() => {
+  if (props.mode === "batch") {
+    return editingArtist.value
+      ? t("library.artistAvatar.singleTitle", { name: editingArtist.value })
+      : t("library.artistAvatar.batchTitle");
+  }
+  return t("library.artistAvatar.singleTitle", { name: props.artistName ?? "" });
+});
+
 /** 打开、模式或歌手变化时初始化：batch 自动开始，single 拉候选 */
 watch(
   () => [props.open, props.mode, props.artistName] as const,
   ([open, mode], previous) => {
     if (!open) {
+      manualArtist.value = null;
       if (batchRunning.value) stopBatchFill();
       return;
     }
@@ -331,17 +370,13 @@ const setOpen = (value: boolean): void => {
 <template>
   <SDialog
     :open="open"
-    :title="
-      mode === 'batch'
-        ? t('library.artistAvatar.batchTitle')
-        : t('library.artistAvatar.singleTitle', { name: artistName ?? '' })
-    "
+    :title="dialogTitle"
     :description="t('library.artistAvatar.description')"
     width="620px"
     @update:open="setOpen"
   >
-    <!-- 批量补齐 -->
-    <div v-if="mode === 'batch'" class="flex flex-col gap-3">
+    <!-- 批量补齐（行内手动编辑时整块让位给单个编辑视图） -->
+    <div v-if="mode === 'batch' && !editingArtist" class="flex flex-col gap-3">
       <div class="flex items-center gap-2 flex-wrap">
         <SButton
           type="primary"
@@ -459,6 +494,16 @@ const setOpen = (value: boolean): void => {
           <STag v-else size="small" round type="default" variant="soft">
             {{ t("library.artistAvatar.tagWaiting") }}
           </STag>
+          <!-- 行内手动入口：切到该歌手的候选/本地图片编辑，批量进度保持 -->
+          <SButton
+            variant="tertiary"
+            class="shrink-0"
+            :aria-label="t('library.artistAvatar.batchManualAria', { name })"
+            @click="openManualEdit(name)"
+          >
+            <template #icon><IconLucideImagePlus class="size-4" /></template>
+            {{ t("library.artistAvatar.batchManual") }}
+          </SButton>
         </div>
         <div
           v-if="batchTargets.length > MAX_ROWS"
@@ -473,18 +518,18 @@ const setOpen = (value: boolean): void => {
       </div>
     </div>
 
-    <!-- 单个更换 -->
+    <!-- 单个更换（single 模式或 batch 行内手动编辑） -->
     <div v-else class="flex flex-col gap-4">
       <!-- 当前头像与操作 -->
       <div class="flex items-center gap-4">
         <SImg
           :src="singleRecord?.avatar"
           class="size-20 rounded-full shrink-0"
-          :alt="artistName ?? ''"
+          :alt="editingArtist ?? ''"
         />
         <div class="flex-1 min-w-0 flex flex-col gap-1.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-sm font-medium text-on-surface truncate">{{ artistName }}</span>
+            <span class="text-sm font-medium text-on-surface truncate">{{ editingArtist }}</span>
             <STag v-if="singleRecord?.locked" size="small" round type="primary" variant="soft">
               <template #icon><IconLucideLock class="size-3" /></template>
               {{ t("library.artistAvatar.tagLocked") }}
@@ -534,6 +579,10 @@ const setOpen = (value: boolean): void => {
 
       <!-- 操作行 -->
       <div class="flex items-center gap-2 flex-wrap">
+        <SButton v-if="mode === 'batch'" variant="tertiary" class="shrink-0" @click="backToBatch">
+          <template #icon><IconLucideArrowLeft class="size-4" /></template>
+          {{ t("library.artistAvatar.backToBatch") }}
+        </SButton>
         <SButton
           variant="secondary"
           class="shrink-0"

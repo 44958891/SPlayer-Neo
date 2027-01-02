@@ -1,16 +1,5 @@
-import localforage from "localforage";
 import type { PlaybackContext, PlaybackQueueItem, Track } from "@shared/types/player";
-
-/** 持久化存储实例 */
-const db = localforage.createInstance({ name: "splayer", storeName: "queue" });
-
-type PersistedQueueItem = Track | PlaybackQueueItem;
-
-/** 兼容旧版本直接持久化的 Track 队列 */
-const restoreQueueItem = (value: PersistedQueueItem): PlaybackQueueItem => {
-  if (typeof value.track === "object" && value.track !== null) return value as PlaybackQueueItem;
-  return { track: value as Track };
-};
+import { restoreQueueSnapshot, saveQueueSnapshot } from "./queuePersistence";
 
 const createQueueItem = (track: Track, context?: PlaybackContext): PlaybackQueueItem =>
   context ? { track, context } : { track };
@@ -24,17 +13,16 @@ export const queue = computed<Track[]>(() => queueEntries.value.map((item) => it
 /** 队列中的歌曲总数 */
 export const queueLength = computed(() => queue.value.length);
 
-/** 保存当前播放列表数据 */
+/** 保存当前播放列表数据，增量写入由持久化 helper 串行落盘 */
 const save = (): void => {
-  db.setItem("playList", toRaw(queueEntries.value)).catch(console.error);
+  saveQueueSnapshot(queueEntries.value);
 };
 
-/** 恢复播放列表数据 */
+/** 恢复播放列表数据，旧版整段数组由持久化 helper 迁移 */
 export const restoreQueue = async (): Promise<void> => {
   try {
-    const list = await db.getItem<PersistedQueueItem[]>("playList");
-    if (!list?.length) return;
-    queueEntries.value = list.map(restoreQueueItem);
+    const restored = await restoreQueueSnapshot();
+    if (restored?.length) queueEntries.value = restored;
   } catch (e) {
     console.error("[queue] 恢复持久化数据失败:", e);
   }

@@ -1,6 +1,6 @@
 import type { SettingSection } from "@/types/settings-schema";
 import { normalizeUpdateChannel, UPDATE_CHANNELS } from "@shared/types/settings";
-import { APP_VERSION, IS_APPX } from "@/utils/config";
+import { APP_INTERNAL_VERSION, IS_APPX } from "@/utils/config";
 import { useUpdateStore } from "@/stores/update";
 
 export const updateSection: SettingSection = {
@@ -16,7 +16,7 @@ export const updateSection: SettingSection = {
         value: channel,
         labelKey: `settings.updateChannel.${channel}`,
       })),
-      defaultValue: normalizeUpdateChannel(undefined, APP_VERSION),
+      defaultValue: normalizeUpdateChannel(undefined, APP_INTERNAL_VERSION),
       confirm: {
         when: (next) => next === "beta",
         titleKey: "settings.confirm.testChannelTitle",

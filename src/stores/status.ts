@@ -6,12 +6,213 @@ import type {
   Track,
 } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
+import type { Ref } from "vue";
 import type { ContentScope } from "@/types/collection";
 import type { SortField, SortOrder } from "@/types/list";
 import type { PersonalFmOptions } from "@/types/netease";
 export type { RepeatMode, ShuffleMode } from "@shared/types/player";
 export type { SortField, SortOrder } from "@/types/list";
 import * as queue from "./queue";
+
+/** status store 持久化键，沿用插件默认键以兼容既有 localStorage 数据 */
+const STATUS_STORAGE_KEY = "status";
+/** 播放位置节流持久化间隔（毫秒） */
+const POSITION_SAVE_INTERVAL_MS = 5000;
+/** 与持久化插件 pick 一致的字段清单 */
+const PERSIST_PICK_PATHS = [
+  "playIndex",
+  "repeatMode",
+  "shuffleMode",
+  "heartMode",
+  "fmOptions",
+  "volume",
+  "searchPlatform",
+  "myPlaylistSource",
+  "likedPageTab",
+  "settingsCategory",
+  "sortField",
+  "sortOrder",
+] as const;
+
+/** 已持久化的播放位置，用于去重和插件写盘时的位置回填，仅在写盘成功后更新 */
+let persistedPosition = 0;
+/** 已持久化位置对应的 playIndex，保证快照中位置与曲目成对 */
+let persistedPositionIndex = -1;
+/** 实时 position 值所属的 playIndex，切歌后未重新赋值前视为失效 */
+let positionOwnerIndex = -1;
+/** 待执行的节流写入定时器，至多存在一个 */
+let positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 插件上次写入的 pick 载荷，纯位置变更产生的相同载荷跳过真实写盘 */
+let lastPickPayload: string | null = null;
+/** store 初始化时注入的实时位置引用 */
+let livePosition: Ref<number> | null = null;
+/** store 初始化时注入的实时播放索引引用 */
+let livePlayIndex: Ref<number> | null = null;
+/** store 内部注册的订阅清理函数 */
+let stopPositionWatch: (() => void) | null = null;
+let stopStateWatch: (() => void) | null = null;
+let stopPlayIndexWatch: (() => void) | null = null;
+/** 页面卸载监听是否已注册 */
+let pagehideHooked = false;
+/** 持久化插件是否已完成水合，水合写入的 playIndex 不视为切歌 */
+let positionHydrated = false;
+/** 水合后记录的 playIndex，与当前值一致时视为水合回放而非切歌 */
+let hydratedPlayIndex = Number.MAX_SAFE_INTEGER;
+
+/**
+ * 按插件 pick 规则序列化状态子集，用作整包写载荷的去重基线
+ * @param source - 任意状态对象
+ * @returns 与插件 serialize(deepPick(state)) 一致的 JSON 字符串
+ */
+const serializePickSnapshot = (source: Record<string, unknown>): string => {
+  const picked: Record<string, unknown> = {};
+  for (const path of PERSIST_PICK_PATHS) {
+    const value = path
+      .split(".")
+      .reduce<unknown>(
+        (acc, key) =>
+          typeof acc === "object" && acc !== null
+            ? (acc as Record<string, unknown>)[key]
+            : undefined,
+        source,
+      );
+    if (value !== undefined) picked[path] = value;
+  }
+  return JSON.stringify(picked);
+};
+
+/**
+ * 读取既有持久化快照中的播放位置与曲目索引
+ * 兼容迁移：position 移出插件 pick 后由本读路径接管既有 status 键
+ * @returns 位置（毫秒）与 playIndex
+ */
+const readPersistedSnapshot = (): { position: number; playIndex: number } => {
+  try {
+    const raw = localStorage.getItem(STATUS_STORAGE_KEY);
+    if (!raw) return { position: 0, playIndex: -1 };
+    const data = JSON.parse(raw) as { position?: unknown; playIndex?: unknown };
+    const position =
+      typeof data.position === "number" && Number.isFinite(data.position) && data.position > 0
+        ? data.position
+        : 0;
+    const playIndex =
+      typeof data.playIndex === "number" && Number.isFinite(data.playIndex) ? data.playIndex : -1;
+    return { position, playIndex };
+  } catch {
+    return { position: 0, playIndex: -1 };
+  }
+};
+
+/**
+ * 把播放位置与当前 playIndex 成对写入持久化快照
+ * 写盘成功后才更新去重记忆，失败时下一轮脏检查自动重试
+ * @param pos - 与当前 playIndex 属于同一曲目的播放位置（毫秒）
+ * @returns 是否写入成功
+ */
+const writePersistedPosition = (pos: number): boolean => {
+  const index = livePlayIndex?.value ?? persistedPositionIndex;
+  try {
+    const raw = localStorage.getItem(STATUS_STORAGE_KEY);
+    const data = raw ? JSON.parse(raw) : {};
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return false;
+    data.position = pos;
+    data.playIndex = index;
+    localStorage.setItem(STATUS_STORAGE_KEY, JSON.stringify(data));
+  } catch (error) {
+    console.warn("[status] 播放位置持久化失败", error);
+    return false;
+  }
+  persistedPosition = pos;
+  persistedPositionIndex = index;
+  return true;
+};
+
+/** 清除待执行的节流写入定时器 */
+const cancelPendingPositionSave = (): void => {
+  if (positionSaveTimer !== null) {
+    clearTimeout(positionSaveTimer);
+    positionSaveTimer = null;
+  }
+};
+
+/** 当前实时位置是否归属当前 playIndex，切歌与载入交错的窗口内禁止写入 */
+const positionOwnedByLiveIndex = (): boolean =>
+  positionOwnerIndex === (livePlayIndex?.value ?? persistedPositionIndex);
+
+/**
+ * 立即持久化当前播放位置，供暂停、seek、切歌、结束与页面卸载时落盘
+ * @returns 是否实际写入
+ */
+export const flushPersistedPosition = (): boolean => {
+  cancelPendingPositionSave();
+  const pos = livePosition?.value ?? persistedPosition;
+  if (pos === persistedPosition) return false;
+  if (!positionOwnedByLiveIndex()) return false;
+  return writePersistedPosition(pos);
+};
+
+/** 页面卸载时的位置落盘回调 */
+const onPageHide = (): void => {
+  flushPersistedPosition();
+};
+
+/**
+ * 持久化插件专用 storage：相同 pick 载荷去重跳过写盘，整包写时回填与索引配对的位置
+ * position 已移出 pick，纯位置变更不再逐次触发同步 localStorage 写
+ */
+const statusStorage = {
+  /**
+   * 读取持久化数据
+   * @param key - 持久化键
+   * @returns 存储的原始 JSON
+   */
+  getItem: (key: string): string | null => localStorage.getItem(key),
+  /**
+   * 写入持久化数据，载荷与上次一致时视为纯位置变更，跳过真实写盘
+   * 写入成功后才记忆载荷，失败（如配额超限）不吞错，下次变更自动重试
+   * @param key - 持久化键
+   * @param value - 插件序列化后的 pick 载荷
+   */
+  setItem: (key: string, value: string): void => {
+    if (value === lastPickPayload) return;
+    const data = JSON.parse(value) as Record<string, unknown>;
+    if (persistedPositionIndex === (livePlayIndex?.value ?? persistedPositionIndex)) {
+      data.position = persistedPosition;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(data));
+    } catch (error) {
+      console.warn("[status] 状态持久化写入失败", error);
+      throw error;
+    }
+    lastPickPayload = value;
+  },
+};
+
+/**
+ * 释放位置持久化的订阅、定时器与页面卸载监听，并复位模块状态（测试路径使用）
+ */
+export const disposePositionPersistence = (): void => {
+  cancelPendingPositionSave();
+  stopPositionWatch?.();
+  stopPositionWatch = null;
+  stopStateWatch?.();
+  stopStateWatch = null;
+  stopPlayIndexWatch?.();
+  stopPlayIndexWatch = null;
+  if (pagehideHooked) {
+    pagehideHooked = false;
+    window.removeEventListener("pagehide", onPageHide);
+  }
+  livePosition = null;
+  livePlayIndex = null;
+  persistedPosition = 0;
+  persistedPositionIndex = -1;
+  positionOwnerIndex = -1;
+  lastPickPayload = null;
+  positionHydrated = false;
+  hydratedPlayIndex = Number.MAX_SAFE_INTEGER;
+};
 
 export const useStatusStore = defineStore(
   "status",
@@ -119,6 +320,41 @@ export const useStatusStore = defineStore(
       commentsOpen.value = true;
     };
 
+    // 位置持久化：恢复既有快照，节流写入并在关键节点落盘，不再逐次跟随位置推送写盘
+    const persisted = readPersistedSnapshot();
+    persistedPosition = persisted.position;
+    persistedPositionIndex = persisted.playIndex;
+    positionOwnerIndex = persisted.playIndex;
+    position.value = persisted.position;
+    livePosition = position;
+    livePlayIndex = playIndex;
+    stopPositionWatch = watch(position, (pos) => {
+      positionOwnerIndex = livePlayIndex?.value ?? positionOwnerIndex;
+      if (pos === persistedPosition || positionSaveTimer !== null) return;
+      positionSaveTimer = setTimeout(() => {
+        positionSaveTimer = null;
+        const latest = livePosition?.value ?? pos;
+        if (latest === persistedPosition || !positionOwnedByLiveIndex()) return;
+        writePersistedPosition(latest);
+      }, POSITION_SAVE_INTERVAL_MS);
+    });
+    stopStateWatch = watch(state, (value) => {
+      if (value === "paused" || value === "stopped" || value === "idle") flushPersistedPosition();
+    });
+    stopPlayIndexWatch = watch(playIndex, () => {
+      if (!positionHydrated) return;
+      // 与水合时记录的索引一致视为水合回放，保持恢复快照不动
+      if (playIndex.value === hydratedPlayIndex) return;
+      // 旧位置不再对应新索引：以新曲起点作为一致快照，载入后的位置推送再节流更新
+      cancelPendingPositionSave();
+      if (writePersistedPosition(0))
+        positionOwnerIndex = livePlayIndex?.value ?? positionOwnerIndex;
+    });
+    if (!pagehideHooked) {
+      pagehideHooked = true;
+      window.addEventListener("pagehide", onPageHide);
+    }
+
     return {
       state,
       position,
@@ -166,22 +402,14 @@ export const useStatusStore = defineStore(
   },
   {
     persist: {
-      storage: localStorage,
-      pick: [
-        "playIndex",
-        "repeatMode",
-        "shuffleMode",
-        "heartMode",
-        "fmOptions",
-        "volume",
-        "position",
-        "searchPlatform",
-        "myPlaylistSource",
-        "likedPageTab",
-        "settingsCategory",
-        "sortField",
-        "sortOrder",
-      ],
+      storage: statusStorage,
+      pick: [...PERSIST_PICK_PATHS],
+      afterHydrate: (context) => {
+        positionHydrated = true;
+        hydratedPlayIndex = livePlayIndex?.value ?? context.store.$state.playIndex;
+        // 以水合后的 pick 子集作为去重基线，首次状态变更前的整包写可跳过
+        lastPickPayload = serializePickSnapshot(context.store.$state);
+      },
     },
   },
 );

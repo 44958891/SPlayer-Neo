@@ -63,12 +63,28 @@ const messages: Record<LocaleCode, MainMessages> = {
 
 let currentLocale: LocaleCode = "zh-CN";
 
-/** 获取翻译文本 */
-export const t = (key: keyof MainMessages): string => messages[currentLocale][key];
+/** 受支持的语言白名单，IPC 入口与旧设置恢复路径运行时校验用 */
+const SUPPORTED_LOCALES: readonly LocaleCode[] = ["zh-CN", "en-US"];
 
-/** 切换语言，返回是否发生变化 */
+/**
+ * 校验任意值是否为受支持的语言，损坏或旧设置的非法值按未支持处理
+ * @param value - 待校验的值
+ * @returns 是否命中语言白名单
+ */
+export const isSupportedLocale = (value: unknown): value is LocaleCode =>
+  SUPPORTED_LOCALES.includes(value as LocaleCode);
+
+/** 获取翻译文本，语言状态异常时回退默认语言 */
+export const t = (key: keyof MainMessages): string =>
+  (messages[currentLocale] ?? messages["zh-CN"])[key];
+
+/**
+ * 切换语言，非法值与未变化均不生效
+ * @param locale - 目标语言
+ * @returns 是否发生变化
+ */
 export const setLocale = (locale: LocaleCode): boolean => {
-  if (currentLocale === locale) return false;
+  if (!isSupportedLocale(locale) || currentLocale === locale) return false;
   currentLocale = locale;
   return true;
 };

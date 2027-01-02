@@ -2,6 +2,7 @@ import { loadNativeModule } from "@main/utils/nativeLoader";
 import { mediaLog, nativeLogsDir } from "@main/utils/logger";
 import { isDev } from "@main/utils/config";
 import { store } from "@main/store";
+import { createMediaTimeline } from "./mediaTimeline";
 import type {
   MediaEvent,
   MetadataParam,
@@ -91,18 +92,32 @@ export const onEvent = (handler: (event: MediaEvent) => void): void => {
   eventHandler = handler;
 };
 
-/** 更新歌曲元数据 */
-export const setMetadata = (param: MetadataParam): void => safeCall(() => mc?.setMetadata(param));
+const timeline = createMediaTimeline((param) => safeCall(() => mc?.setTimeline(param)));
 
-/** 更新播放状态 */
-export const setPlayState = (param: PlayStateParam): void =>
+/** 更新歌曲元数据，并作废上一曲的待同步位置 */
+export const setMetadata = (param: MetadataParam): void => {
+  timeline.reset();
+  safeCall(() => mc?.setMetadata(param));
+};
+
+/** 更新播放状态并立即同步最新时间轴 */
+export const setPlayState = (param: PlayStateParam): void => {
   safeCall(() => mc?.setPlayState(param));
+  timeline.flush();
+};
 
-/** 更新播放进度 */
-export const setTimeline = (param: TimelineParam): void => safeCall(() => mc?.setTimeline(param));
+/** 更新播放进度，主动操作默认立即同步
+ * @param param - 显示时间轴
+ * @param force - 常规进度推送传 false，每秒最多一次
+ */
+export const setTimeline = (param: TimelineParam, force = true): void =>
+  timeline.update(param, force);
 
-/** 更新播放速率 */
-export const setRate = (rate: number): void => safeCall(() => mc?.setRate(rate));
+/** 更新播放速率并立即同步最新时间轴 */
+export const setRate = (rate: number): void => {
+  safeCall(() => mc?.setRate(rate));
+  timeline.flush();
+};
 
 /** 更新音量 */
 export const setVolume = (volume: number): void => safeCall(() => mc?.setVolume(volume));

@@ -152,11 +152,12 @@ export const useThemeStore = defineStore(
       if (typeof customColor.value !== "string" || !customColor.value.startsWith("#")) {
         customColor.value = DEFAULT_PRIMARY;
       }
-      // 启动时若已有背景图（顺带检查是否需要降采样巨图）
+      // 启动时若已有背景图（顺带检查是否需要降采样巨图；持久化恢复的 src 同时上报主进程钉住）
       if (imageBackground.src) {
         void refreshImageColor(imageBackground.src);
         void maybeDownscaleBackground(imageBackground.src);
       }
+      void window.api?.cache?.setActiveBackground?.(imageBackground.src || null);
       apply();
       // 监听背景图变化
       watch(
@@ -164,6 +165,7 @@ export const useThemeStore = defineStore(
         (src) => {
           void refreshImageColor(src);
           void maybeDownscaleBackground(src);
+          void window.api?.cache?.setActiveBackground?.(src || null);
         },
       );
       // 影响渲染的值变化

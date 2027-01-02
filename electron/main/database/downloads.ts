@@ -225,6 +225,12 @@ export const remove = (taskId: string): void => {
   getDb().prepare("DELETE FROM download_tasks WHERE task_id = ?").run(taskId);
 };
 
+/** 是否仍有已完成任务引用该文件路径（多任务共享同一落盘文件时，删除前须保留文件） */
+export const hasOtherCompletedByPath = (filePath: string): boolean =>
+  getDb()
+    .prepare("SELECT 1 FROM download_tasks WHERE status = 'done' AND file_path = ? LIMIT 1")
+    .get(filePath) !== undefined;
+
 /** 删除全部已结束（非进行中）任务 */
 export const clearFinished = (): void => {
   getDb().prepare("DELETE FROM download_tasks WHERE status NOT IN ('queued','downloading')").run();

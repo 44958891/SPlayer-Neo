@@ -243,14 +243,24 @@ export const upsertTracks = (tracks: UpsertTrack[]): void => {
   tx();
 };
 
-/** 查询指定目录下的 CUE 虚拟曲目路径 */
+/**
+ * 目录前缀的 LIKE 匹配模式：补全尾部分隔符后转义 \ % _ 三个通配符再拼尾部 %
+ * 不转义时目录名里的 _ / % 会被当作任意单字符/任意串匹配，误伤其他目录的曲目
+ * @param dir - 扫描目录（允许带或不带尾部分隔符）
+ * @returns 供 `LIKE ? ESCAPE '\'` 使用的模式串
+ */
+const likePrefixPattern = (dir: string): string => {
+  const prefix = dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + path.sep;
+  return prefix.replace(/[\\%_]/g, "\\$&") + "%";
+};
+
+/** 查询指定目录下的 CUE 虚拟曲目路径（前缀通配符已转义） */
 export const getCueTrackPathsByDirs = (dirs: string[]): string[] => {
   if (dirs.length === 0) return [];
   const rows: { path: string }[] = [];
-  const stmt = getDb().prepare("SELECT path FROM tracks WHERE cue_path LIKE ?");
+  const stmt = getDb().prepare("SELECT path FROM tracks WHERE cue_path LIKE ? ESCAPE '\\'");
   for (const dir of dirs) {
-    const prefix = dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + path.sep;
-    rows.push(...(stmt.all(prefix + "%") as { path: string }[]));
+    rows.push(...(stmt.all(likePrefixPattern(dir)) as { path: string }[]));
   }
   return rows.map((row) => row.path);
 };
@@ -355,10 +365,9 @@ export const quickSearchLibrary = (keyword: string): LibraryQuickSearchResult =>
   };
 };
 
-/** 删除指定目录下的所有曲目 */
+/** 删除指定目录下的所有曲目（前缀通配符已转义，目录名含 _ / % 时不会误伤其他目录） */
 export const deleteTracksByDir = (dir: string): void => {
-  const prefix = dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + path.sep;
-  const patterns = [prefix + "%", prefix + "%", prefix + "%"];
+  const pattern = likePrefixPattern(dir);
   const database = getDb();
   database.transaction(() => {
     database
@@ -366,13 +375,21 @@ export const deleteTracksByDir = (dir: string): void => {
         `DELETE FROM playlist_tracks
          WHERE playlist_id IN (SELECT id FROM playlists WHERE type = 'local')
            AND track_id IN (
-             SELECT id FROM tracks WHERE path LIKE ? OR cue_path LIKE ? OR cue_audio_path LIKE ?
+             SELECT id FROM tracks
+             WHERE path LIKE ? ESCAPE '\\'
+                OR cue_path LIKE ? ESCAPE '\\'
+                OR cue_audio_path LIKE ? ESCAPE '\\'
            )`,
       )
-      .run(...patterns);
+      .run(pattern, pattern, pattern);
     database
-      .prepare("DELETE FROM tracks WHERE path LIKE ? OR cue_path LIKE ? OR cue_audio_path LIKE ?")
-      .run(...patterns);
+      .prepare(
+        `DELETE FROM tracks
+         WHERE path LIKE ? ESCAPE '\\'
+            OR cue_path LIKE ? ESCAPE '\\'
+            OR cue_audio_path LIKE ? ESCAPE '\\'`,
+      )
+      .run(pattern, pattern, pattern);
   })();
 };
 

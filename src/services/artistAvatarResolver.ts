@@ -203,7 +203,7 @@ export const lookupRecords = async (
   const res = await window.api.library.artistAvatarLookup(names);
   if (!res.success || !res.data) throw new Error(res.error ?? "artistAvatarLookup failed");
   const store = useLibraryStore();
-  for (const record of Object.values(res.data)) store.applyArtistAvatarRecord(record);
+  store.applyArtistAvatarRecords(res.data);
   return res.data;
 };
 
@@ -306,7 +306,7 @@ export const resolveSingle = async (name: string): Promise<ArtistAvatarRecord | 
  */
 export const refreshRecord = async (name: string): Promise<ArtistAvatarRecord | null> => {
   ensureSubscription();
-  const res = await window.api.library.artistAvatarRefresh(name);
+  const res = await window.api.library.artistAvatarRefresh(name, buildRequest(name));
   if (!res.success) throw new Error(res.error ?? "artistAvatarRefresh failed");
   const record = res.data ?? null;
   if (record) useLibraryStore().applyArtistAvatarRecord(record);
@@ -331,7 +331,7 @@ export const getCandidates = async (
     representativeTracks: base.representativeTracks,
     representativeAlbums: base.representativeAlbums,
     excludeIds,
-    limit: 6,
+    limit: 24,
   };
   const res = await window.api.library.artistAvatarGetCandidates(request);
   if (!res.success) throw new Error(res.error ?? "artistAvatarGetCandidates failed");
@@ -349,7 +349,9 @@ export const applyCandidate = async (
   candidate: ArtistAvatarCandidate,
 ): Promise<ArtistAvatarRecord> => {
   ensureSubscription();
-  const res = await window.api.library.artistAvatarApplyCandidate(name, candidate);
+  // 只传可序列化身份字段，避免 Vue 响应式候选代理在 IPC 克隆阶段失败
+  const identity = { platform: candidate.platform, id: candidate.id, name: candidate.name };
+  const res = await window.api.library.artistAvatarApplyCandidate(name, identity);
   if (!res.success || !res.data) throw new Error(res.error ?? "artistAvatarApplyCandidate failed");
   useLibraryStore().applyArtistAvatarRecord(res.data);
   return res.data;

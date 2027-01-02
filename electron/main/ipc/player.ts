@@ -174,7 +174,7 @@ const toEnginePositionMs = (positionMs: number): number =>
 /** 返回失败响应，附带日志 */
 const fail = (code: ErrorCode, error?: unknown) => {
   if (error) playerLog.error(`${code}:`, error);
-  const httpStatus = String(error ?? "").match(/[HttpStatus:(d{3})]/)?.[1];
+  const httpStatus = String(error ?? "").match(/\[HttpStatus:(\d{3})\]/)?.[1];
   return {
     success: false as const,
     error: code,
@@ -230,6 +230,10 @@ const registerNativeEvents = (inst: InstanceType<AudioEngineModule["AudioPlayer"
         if (state === "playing") {
           mediaService.setPlayState({ status: "Playing" });
         } else if (state === "paused") {
+          mediaService.setTimeline({
+            currentMs: toDisplayPositionMs(toMs(inst.getPosition())),
+            totalMs: toDisplayDurationMs(toMs(inst.getDuration())),
+          });
           mediaService.setPlayState({ status: "Paused" });
           if (store.get("system.taskbarProgress")) {
             const dur = toDisplayDurationMs(toMs(inst.getDuration()));
@@ -272,7 +276,7 @@ const registerNativeEvents = (inst: InstanceType<AudioEngineModule["AudioPlayer"
       case "sourceError": {
         // 音源失效（网络中断 / URL 过期）
         const error = event.reason ?? "SourceReadFailed";
-        const httpStatus = error.match(/[HttpStatus:(d{3})]/)?.[1];
+        const httpStatus = error.match(/\[HttpStatus:(\d{3})\]/)?.[1];
         sendToMain("player:event", {
           type: "sourceError",
           data: {
@@ -312,7 +316,7 @@ const registerNativeEvents = (inst: InstanceType<AudioEngineModule["AudioPlayer"
         // 主窗口隐藏时跳过高频推送
         if (getMainWindow()?.isVisible()) sendToMain("player:event", positionEvent);
         wsBroadcast(positionEvent);
-        mediaService.setTimeline({ currentMs: posMs, totalMs: durMs });
+        mediaService.setTimeline({ currentMs: posMs, totalMs: durMs }, false);
         nowPlaying.onPosition(posMs, true);
         lastfm.onPosition();
         neteaseScrobble.onPosition(posMs);
@@ -460,6 +464,10 @@ const completeTrackLoad = async (
     coverData: localCover ?? undefined,
     coverUrl,
     durationMs,
+  });
+  mediaService.setTimeline({
+    currentMs: toDisplayPositionMs(toMs(getPlayer().getPosition())),
+    totalMs: durationMs,
   });
   mediaService.setPlayState({ status: autoPlay ? "Playing" : "Paused" });
   getMainWindow()?.setTitle(header);
@@ -1272,6 +1280,7 @@ export const registerPlayerIpc = (): void => {
           loadSeq++;
           void streamingPlayback.stopStreamingPlayback();
           cancelPreparedTrack();
+          activeCueRange = null;
           setCurrentTransitionRange();
           inst.stop();
           break;

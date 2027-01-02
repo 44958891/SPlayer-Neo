@@ -48,7 +48,10 @@ const mocks = vi.hoisted(() => ({
   componentUnsubscribe: vi.fn(),
 }));
 vi.mock("@/stores/settings", () => ({ useSettingsStore: () => mocks.settings }));
-vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
+vi.mock("@/stores/status", () => ({
+  useStatusStore: () => mocks.status,
+  flushPersistedPosition: vi.fn(),
+}));
 vi.mock("@/stores/media", () => ({ useMediaStore: () => ({ track: { id: "current" } }) }));
 vi.mock("@/stores/streaming", () => ({ useStreamingStore: () => ({ activeServerId: "server" }) }));
 vi.mock("@/stores/plugins", () => ({ usePluginsStore: () => ({ list: [] }) }));

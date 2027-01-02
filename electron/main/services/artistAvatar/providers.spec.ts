@@ -139,6 +139,15 @@ describe("歌手头像 provider", () => {
     expect(apis.qq).not.toHaveBeenCalled();
   });
 
+  it("Tank 没有作品证据时即使只有一个同名候选也不自动选图", async () => {
+    const result = await createArtistAvatarProviders({
+      netease: async () => ncSearchBody([ncRow("111", "Tank")]),
+      qq: async () => qqEmpty,
+    }).searchArtistAvatarCandidates({ name: "Tank" });
+    expect(result.resolved).toBeUndefined();
+    expect(result.candidates.map((candidate) => candidate.id)).toContain("111");
+  });
+
   it("短英文名归一化同名但身份不同：无证据时歧义保留旧图，不自动合并", async () => {
     const apis: ArtistAvatarApis = {
       netease: async (_name, params) => {
@@ -160,6 +169,25 @@ describe("歌手头像 provider", () => {
     const ids = result.candidates.map((c) => c.id);
     expect(ids).toContain("11562");
     expect(ids).toContain("14229713");
+  });
+
+  it("Tank 同名候选按三国恋作品证据区分，拒绝另一位同名歌手", async () => {
+    const result = await createArtistAvatarProviders({
+      netease: async (module, params) =>
+        module === "search"
+          ? ncSearchBody([ncRow("111", "Tank"), ncRow("222", "TANK")])
+          : ncDetail(
+              { name: "Tank" },
+              params.id === "222"
+                ? [ncSong("三国恋", "Fighting！生存之道", 246000)]
+                : [ncSong("Maybe I Deserve", "Force of Nature", 260000)],
+            ),
+      qq: async () => qqEmpty,
+    }).searchArtistAvatarCandidates({
+      name: "Tank",
+      representativeTracks: [{ name: "三国恋", album: "Fighting！生存之道", duration: 246174 }],
+    });
+    expect(result.resolved?.id).toBe("222");
   });
 
   it("代表歌曲核对后认出 F.I.R.，别名仅参与排序，不同ID各自独立保留", async () => {
@@ -308,7 +336,7 @@ describe("歌手头像 provider", () => {
           return ncSearchBody([ncRow("1", "甲"), ncRow("2", "乙"), ncRow("3", "丙")]);
         return ncDetail({}, []);
       },
-      qq: vi.fn(),
+      qq: vi.fn(async () => qqEmpty),
     };
     const providers = createArtistAvatarProviders(apis);
     const filtered = await providers.searchArtistAvatarCandidates({
@@ -579,6 +607,21 @@ describe("歌手头像 provider", () => {
       album: s.album,
       duration: s.duration,
     })),
+  });
+
+  it("手动候选名额优先覆盖各源，不被网易同名结果挤满", async () => {
+    const result = await createArtistAvatarProviders({
+      netease: async () =>
+        ncSearchBody(Array.from({ length: 8 }, (_, i) => ncRow(String(i), "Tank"))),
+      qq: async () => qqBody([{ singerMID: "qq1", singerName: "Tank" }]),
+      kuwo: async () => kwBody([{ id: "119", name: "Tank吕建忠" }]),
+    }).searchArtistAvatarCandidates({ name: "Tank", sourceMode: "both", limit: 6 });
+    expect(result.candidates).toHaveLength(6);
+    expect(
+      result.candidates.some(
+        (candidate) => candidate.platform === "kuwo" && candidate.id === "119",
+      ),
+    ).toBe(true);
   });
 
   it("网易/QQ 都不可用时酷狗兜底胜出：480px 官方头像与代表曲证据", async () => {

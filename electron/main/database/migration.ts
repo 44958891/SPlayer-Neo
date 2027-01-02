@@ -1,7 +1,13 @@
 import type Database from "better-sqlite3";
+import {
+  ensurePlayArtistStats,
+  hasNonStreamingPlayHistory,
+  isPlayArtistStatsEmpty,
+  rebuildPlayArtistStats,
+} from "./playStatsAggregate";
 
 /** 当前 schema 版本 */
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 type TableInfoRow = { name: string };
 
@@ -277,6 +283,26 @@ export const migrate = (d: Database.Database): void => {
   // 补 lyric_match_cache.extra 列
   if (!hasColumn(d, "lyric_match_cache", "extra")) {
     d.exec("ALTER TABLE lyric_match_cache ADD COLUMN extra TEXT");
+  }
+
+  // v16 → v17: 歌手播放聚合表补建。旧库先置脏再一次性回填，之后由 play_history
+  // 触发器增量维护，不再回填；回填失败保留脏标记，getTopArtists 读取时重试并记日志。
+  // SCHEMA_SQL 已含同批 DDL，此处兜底直连 migrate 的旧库；旧二进制打开新库缺聚合表无害
+  if (v < 17) {
+    if (tableExists(d, "play_history")) {
+      ensurePlayArtistStats(d);
+      if (hasNonStreamingPlayHistory(d)) {
+        d.exec("UPDATE play_stats_meta SET artist_stats_dirty = 1 WHERE id = 1");
+        if (isPlayArtistStatsEmpty(d)) {
+          try {
+            rebuildPlayArtistStats(d);
+          } catch {
+            // 回填失败保留脏状态，读取侧重试
+          }
+        }
+      }
+    }
+    v = 17;
   }
 
   if (v < SCHEMA_VERSION) v = SCHEMA_VERSION;

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { getAppCacheDir, getArtistAvatarDir } from "./config";
 import { isSafeAvatarFileName } from "@main/services/artistAvatar/imageMeta";
 import { isVerifiedMotionCoverFile } from "@main/services/motionCover/verified";
+import { noteCacheAccess } from "@main/services/imageCacheEviction";
 
 /** cache:// 协议方案名 */
 const SCHEME = "cache";
@@ -99,6 +100,8 @@ const cacheHandler = (request: Request): Response | Promise<Response> => {
   if (normalizedRelative === "motion-covers" || normalizedRelative.startsWith("motion-covers/")) {
     if (!isVerifiedMotionCoverFile(resolved)) return new Response(null, { status: 403 });
   }
+  // 记录封面/头像/背景的读取时间，供容量维护做 LRU 近似（同步内存操作）
+  noteCacheAccess(resolved);
   return net.fetch(`file://${resolved.replace(/\\/g, "/")}`);
 };
 

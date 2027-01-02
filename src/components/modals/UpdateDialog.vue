@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { marked } from "marked";
 import { useUpdateStore } from "@/stores/update";
 import { APP_VERSION, IS_APPX } from "@/utils/config";
+import { publicAppVersion } from "@shared/utils/appVersion";
 import { formatFileSize } from "@/utils/format";
+import { renderSafeMarkdown } from "@/utils/safeMarkdown";
 
 const { t } = useI18n();
 const update = useUpdateStore();
 
-/** release notes 渲染为 HTML */
+/** 当前版本已按公开编号注入；目标版本来自更新清单（内部 SemVer），需折叠为公开编号 */
+const currentVersionText = computed(() => `v${APP_VERSION}`);
+const targetVersionText = computed(() =>
+  update.meta ? `v${publicAppVersion(update.meta.version)}` : "",
+);
+
+/** release notes 经转义与协议白名单清理后渲染，原始 HTML 与危险链接不生效 */
 const notesHtml = computed(() =>
-  update.meta?.releaseNotes
-    ? (marked.parse(update.meta.releaseNotes, { async: false }) as string)
-    : "",
+  update.meta?.releaseNotes ? renderSafeMarkdown(update.meta.releaseNotes) : "",
 );
 
 /** 发布日期（本地化，空/非法则不显示） */
@@ -37,9 +42,9 @@ const releaseDateText = computed(() => {
       </p>
       <!-- 版本 + 元信息 -->
       <div v-if="update.meta" class="flex items-center gap-2 text-sm">
-        <STag type="default" size="small">v{{ APP_VERSION }}</STag>
+        <STag type="default" size="small">{{ currentVersionText }}</STag>
         <IconLucideArrowRight class="size-4 text-on-surface-variant/50" />
-        <STag type="primary" size="small">v{{ update.meta.version }}</STag>
+        <STag type="primary" size="small">{{ targetVersionText }}</STag>
         <div
           v-if="releaseDateText || update.meta.size > 0"
           class="ml-auto flex items-center gap-3 text-xs text-on-surface-variant/60"

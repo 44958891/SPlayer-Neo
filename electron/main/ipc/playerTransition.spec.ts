@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   stop: vi.fn(),
   seek: vi.fn(),
+  play: vi.fn(),
   metadata: vi.fn(),
   prepareTransition: vi.fn(),
   cancel: vi.fn(),
@@ -14,6 +15,15 @@ const mocks = vi.hoisted(() => ({
   streamingStart: vi.fn(),
   streamingStop: vi.fn(),
   downloadedFileInfo: vi.fn(),
+  sendToMain: vi.fn(),
+  status: vi.fn((): { state: string; position?: number; duration?: number } => ({
+    state: "playing",
+  })),
+  created: [] as Array<(inst: unknown) => void>,
+  instance: null as unknown,
+  eventHandler: null as
+    ((event: { type: string; reason?: string; position?: number }) => void) | null,
+  taskbarProgress: vi.fn(),
   mediaEvent: (_event: { type: string; positionMs?: number }) => {},
 }));
 vi.mock("electron", () => ({
@@ -31,16 +41,23 @@ vi.mock("@main/services/engine", () => {
     load: mocks.load,
     stop: mocks.stop,
     seek: mocks.seek,
+    play: mocks.play,
     getDuration: () => 10,
     getPosition: () => 5,
     getSpeed: () => 1,
     getVolume: () => 1,
     getCoverRaw: () => null,
-    getStatus: () => ({ state: "playing" }),
+    getStatus: mocks.status,
+    onEvent: (callback: (event: { type: string; reason?: string; position?: number }) => void) => {
+      mocks.eventHandler = callback;
+    },
   };
   return {
     getPlayer: () => player,
-    onPlayerCreated: vi.fn(),
+    onPlayerCreated: (callback: (inst: unknown) => void) => {
+      mocks.created.push(callback);
+      callback(player);
+    },
     onPlayerReset: (callback: () => void) => mocks.reset.push(callback),
     resetPlayer: () => mocks.reset.forEach((callback) => callback()),
   };
@@ -69,15 +86,15 @@ vi.mock("@main/services/device", () => ({
   startDeviceMonitoring: vi.fn(),
   stopDeviceMonitoring: vi.fn(),
 }));
-vi.mock("@main/utils/broadcast", () => ({ sendToMain: vi.fn() }));
+vi.mock("@main/utils/broadcast", () => ({ sendToMain: mocks.sendToMain }));
 vi.mock("@main/server/broadcast", () => ({ wsBroadcast: vi.fn() }));
 vi.mock("@main/utils/encoding", () => ({}));
 vi.mock("@main/utils/protocol", () => ({ toCacheUrl: () => undefined }));
 vi.mock("@main/utils/config", () => ({ appName: "SPlayer", getSongCacheDir: () => "cache" }));
 vi.mock("@main/utils/fetchBytes", () => ({}));
 vi.mock("@main/utils/powerBlocker", () => ({}));
-vi.mock("@main/services/lastfm", () => ({ onTrackLoaded: vi.fn() }));
-vi.mock("@main/services/neteaseScrobble", () => ({ onTrackLoaded: vi.fn() }));
+vi.mock("@main/services/lastfm", () => ({ onTrackLoaded: vi.fn(), onState: vi.fn() }));
+vi.mock("@main/services/neteaseScrobble", () => ({ onTrackLoaded: vi.fn(), onState: vi.fn() }));
 vi.mock("@main/services/streaming/playback", () => ({
   prepareStreamingPlayback: mocks.streamingPrepare,
   startStreamingPlayback: mocks.streamingStart,
@@ -94,7 +111,10 @@ vi.mock("@main/services/downloadManager", () => ({
 vi.mock("@main/services/thumbar", () => ({ getThumbar: () => null }));
 vi.mock("@main/services/tray", () => ({ setTraySongName: vi.fn(), setTrayPlayState: vi.fn() }));
 vi.mock("@main/services/thumbnail", () => ({ setTaskbarThumbnailCover: vi.fn() }));
-vi.mock("@main/window", () => ({ getMainWindow: () => null }));
+vi.mock("@main/window", () => ({
+  getMainWindow: () => null,
+  setTaskbarProgress: mocks.taskbarProgress,
+}));
 vi.mock("@main/store", () => ({ store: { get: () => false } }));
 
 const meta = { title: "Next", duration: 10, artist: "", album: "" };
@@ -115,10 +135,14 @@ describe("交接响应的主进程竞态保护", () => {
     mocks.handlers.clear();
     mocks.reset.length = 0;
     mocks.seek.mockResolvedValue(undefined);
+    mocks.play.mockResolvedValue(undefined);
     mocks.load.mockResolvedValue(meta);
     mocks.streamingPrepare.mockReset().mockResolvedValue(undefined);
     mocks.downloadedFileInfo.mockReset().mockResolvedValue(null);
     mocks.streamingStop.mockResolvedValue(undefined);
+    mocks.status.mockReturnValue({ state: "playing" });
+    mocks.created.length = 0;
+    mocks.eventHandler = null;
     const { registerPlayerIpc } = await import("./player");
     registerPlayerIpc();
   });
@@ -414,5 +438,64 @@ describe("交接响应的主进程竞态保护", () => {
     expect(await pending).toMatchObject({ success: false });
     expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.streamingStart).not.toHaveBeenCalled();
+  });
+
+  it("加载失败响应携带原生 HTTP 状态码", async () => {
+    mocks.load.mockRejectedValueOnce(new Error("[HttpStatus:403] Forbidden"));
+    const result = await invoke("player:load", "https://cdn/song.flac", {
+      meta: { ...options.meta, source: "netease" },
+    });
+    expect(result).toMatchObject({ success: false, httpStatus: 403 });
+  });
+
+  it("错误文本不含状态码时不伪造 httpStatus 字段", async () => {
+    mocks.load.mockRejectedValueOnce(new Error("decode failed"));
+    const result = await invoke("player:load", "C:/local/broken.flac", {});
+    expect(result).toMatchObject({ success: false });
+    expect(result).not.toHaveProperty("httpStatus");
+  });
+
+  it("sourceError 事件携带解析出的 HTTP 状态码", () => {
+    expect(mocks.eventHandler).toBeTypeOf("function");
+    mocks.sendToMain.mockClear();
+    mocks.eventHandler!({
+      type: "sourceError",
+      reason: "[HttpStatus:503] upstream unavailable",
+      position: 1.5,
+    });
+    const event = mocks.sendToMain.mock.calls
+      .map(([channel, payload]) => (channel === "player:event" ? payload : null))
+      .find((payload) => payload != null && (payload as { type?: string }).type === "sourceError");
+    expect(event).toMatchObject({
+      type: "sourceError",
+      data: { error: "[HttpStatus:503] upstream unavailable", httpStatus: 503 },
+    });
+  });
+
+  it("SMTC 停止后清除 CUE 分轨映射，状态快照回归整轨时间", async () => {
+    mocks.status.mockReturnValue({ state: "playing", position: 65, duration: 180 });
+    const cueOptions = {
+      meta: { id: "cue-track", title: "Cue", source: "local", artists: [] },
+      localTrack: {
+        id: "cue-track",
+        title: "Cue",
+        source: "local",
+        artists: [],
+        cueAudioPath: "C:/music/album.flac",
+        cueStartMs: 60000,
+        cueEndMs: 180000,
+      },
+    };
+    const loadResult = await invoke("player:load", "C:/music/album.flac", cueOptions);
+    expect(loadResult).toMatchObject({ success: true });
+    expect(await invoke("player:getStatus")).toMatchObject({
+      success: true,
+      data: { position: 5000, duration: 120000 },
+    });
+    mocks.mediaEvent({ type: "Stop" });
+    expect(await invoke("player:getStatus")).toMatchObject({
+      success: true,
+      data: { position: 65000, duration: 180000 },
+    });
   });
 });

@@ -1112,8 +1112,15 @@
       "candidatesRetry": "Retry",
       "chooseCandidate": "Use the {platform} avatar for {name}",
       "tagNetwork": "Request failed; retry later",
-      "tagInvalid": "Invalid avatar image"
-    }
+      "tagInvalid": "Invalid avatar image",
+      "batchManual": "Manual",
+      "batchManualAria": "Manually choose an avatar for {name}",
+      "backToBatch": "Back to batch"
+    },
+    "artistSearchPlaceholder": "Search local artists",
+    "artistSearchEmpty": "No matching local artists",
+    "albumSearchPlaceholder": "Search local albums",
+    "albumSearchEmpty": "No matching local albums"
   },
   "settings": {
     "title": "Settings",
@@ -2241,7 +2248,7 @@
     },
     "externalApiAllowLan": {
       "label": "Allow LAN access",
-      "description": "Other devices on your network can reach the API via this device's IP; when off, only this device can connect"
+      "description": "Any device on your LAN can control this player and read playback info via this device's IP without a key; enable only on trusted networks. Loopback-only when off"
     },
     "externalApiPort": {
       "label": "Listen port",

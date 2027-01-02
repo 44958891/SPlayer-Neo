@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
+import { reactive, watch } from "vue";
 import type { Track } from "@shared/types/player";
 import type { ArtistAvatarRecord } from "@shared/types/artistAvatar";
 
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   resolveOne: vi.fn(),
   refresh: vi.fn(),
+  apply: vi.fn(),
   onResolved: vi.fn(),
 }));
 
@@ -23,13 +25,16 @@ vi.mock("@/stores/user", () => ({
 
 import { useLibraryStore } from "@/stores/library";
 import {
+  applyCandidate,
   cancelQueue,
   enqueueMissing,
   getQueueState,
+  lookupRecords,
   onQueueError,
   onResolved,
   prioritizeVisible,
   resetForTest,
+  refreshRecord,
   resolveSingle,
   startBatch,
 } from "./artistAvatarResolver";
@@ -85,6 +90,7 @@ beforeEach(() => {
         artistAvatarCancelQueue: mocks.cancel,
         artistAvatarResolve: mocks.resolveOne,
         artistAvatarRefresh: mocks.refresh,
+        artistAvatarApplyCandidate: mocks.apply,
         onArtistAvatarResolved: mocks.onResolved,
       },
     },
@@ -95,6 +101,25 @@ beforeEach(() => {
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("歌手头像解析编排", () => {
+  it("点击响应式候选时 IPC 仅接收可克隆的普通身份对象", async () => {
+    const candidate = reactive({
+      platform: "kuwo" as const,
+      id: "119",
+      name: "Tank吕建忠",
+      avatar: "https://img3.kuwo.cn/tank.jpg",
+    });
+    expect(() => structuredClone(candidate)).toThrow();
+    mocks.apply.mockImplementation(async (_name, identity) => {
+      expect(structuredClone(identity)).toEqual({
+        platform: "kuwo",
+        id: "119",
+        name: "Tank吕建忠",
+      });
+      return { success: true, data: record({ key: "tank", locked: true }) };
+    });
+    await applyCandidate("Tank", candidate);
+    expect(mocks.apply).toHaveBeenCalledOnce();
+  });
   it("只入队缺失项：ready 与手动锁定记录不产生请求", async () => {
     const store = useLibraryStore();
     store.applyArtistAvatarRecord(record({ key: "ready", status: "ready", revision: 2 }));
@@ -290,6 +315,17 @@ describe("歌手头像解析编排", () => {
     ]);
   });
 
+  it("刷新 Tank 时传入本地代表歌曲，避免丢失同名身份核对证据", async () => {
+    useLibraryStore().tracks = [track("三国恋", "Tank", "Fighting！生存之道", 246174)];
+    await refreshRecord("Tank");
+    expect(mocks.refresh).toHaveBeenCalledWith(
+      "Tank",
+      expect.objectContaining({
+        representativeTracks: [{ name: "三国恋", album: "Fighting！生存之道", duration: 246174 }],
+      }),
+    );
+  });
+
   it("合并大小写歌手后同曲仅提供一条代表歌曲证据", async () => {
     const song = track("同一首", "BY2", "专辑", 240000);
     song.artists.push({ name: "By2" });
@@ -347,5 +383,44 @@ describe("歌手头像解析编排", () => {
     expect(result?.revision).toBe(3);
     // 同代次不回退的守卫不适用于更高代次：revalidate 后 store 更新
     expect(store.getArtistAvatarRecord("过期")?.revision).toBe(3);
+  });
+
+  it("lookupRecords 批量入库一次替换并返回映射，单条终态事件仍逐条生效", async () => {
+    const store = useLibraryStore();
+    const data = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [`r-${i}`, record({ key: `r-${i}`, revision: 1 })]),
+    );
+    mocks.lookup.mockResolvedValue({ success: true, data });
+    let triggers = 0;
+    watch(
+      () => store.artistAvatarRecords,
+      () => {
+        triggers += 1;
+      },
+      { flush: "sync" },
+    );
+    const out = await lookupRecords(Array.from({ length: 30 }, (_, i) => `r-${i}`));
+    expect(out).toEqual(data);
+    expect(triggers).toBe(1);
+    expect(Object.keys(store.artistAvatarRecords)).toHaveLength(30);
+
+    // 终态事件路径不受批量改造影响
+    emitResolved(record({ key: "r-0", revision: 2 }));
+    expect(store.getArtistAvatarRecord("r-0")?.revision).toBe(2);
+  });
+
+  it("lookupRecords 批量不回退事件迟到的新记录", async () => {
+    const store = useLibraryStore();
+    store.applyArtistAvatarRecord(
+      record({ key: "a", locked: true, revision: 5, avatar: "artist-avatar://manual.jpg" }),
+    );
+    mocks.lookup.mockResolvedValue({
+      success: true,
+      data: { a: record({ key: "a", revision: 4, avatar: "artist-avatar://auto.jpg" }) },
+    });
+    const out = await lookupRecords(["a"]);
+    expect(out.a.revision).toBe(4);
+    expect(store.getArtistAvatarRecord("a")?.avatar).toBe("artist-avatar://manual.jpg");
+    expect(store.getArtistAvatarRecord("a")?.locked).toBe(true);
   });
 });

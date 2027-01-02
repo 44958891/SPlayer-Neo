@@ -49,6 +49,17 @@ pub struct JsCaptureEvent {
 struct AudioCaptureSessionInner {
     cancelled: Arc<AtomicBool>,
     backend: Arc<Mutex<Option<Arc<dyn CaptureBackend>>>>,
+    /// 采集线程在途标志：同一会话串行化 start，防止两个线程争用单一后端槽位
+    running: AtomicBool,
+}
+
+/// 会话在途标志守卫：采集线程以任何方式结束（含错误与 panic）时复位
+struct RunningGuard(Arc<AudioCaptureSessionInner>);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.running.store(false, Ordering::Release);
+    }
 }
 
 /// 一次采集会话
@@ -66,6 +77,7 @@ impl AudioCaptureSession {
             inner: Arc::new(AudioCaptureSessionInner {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 backend: Arc::new(Mutex::new(None)),
+                running: AtomicBool::new(false),
             }),
         }
     }
@@ -99,10 +111,24 @@ impl AudioCaptureSession {
         let emitter: backend::CaptureEmitter = Arc::new(move |event: JsCaptureEvent| {
             tsfn.call(event, ThreadsafeFunctionCallMode::NonBlocking);
         });
+        // 同一会话串行化：已有采集在途时拒绝重复 start，避免槽位登记所有权错乱
+        // 放在所有可失败步骤之后，保证置位后必有线程负责复位
+        if self
+            .inner
+            .running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(napi::Error::from_reason("采集已在进行中"));
+        }
 
         let cancelled = Arc::clone(&self.inner.cancelled);
         let backend = Arc::clone(&self.inner.backend);
+        // 守卫先于 spawn 构造：线程创建本身失败展开时也能复位在途标志
+        let running_guard = RunningGuard(Arc::clone(&self.inner));
         thread::spawn(move || {
+            // 线程任何出口都复位在途标志，允许会话重新 start
+            let _running = running_guard;
             let mut sink = CaptureSink::new(emitter, backend::TARGET_SAMPLE_RATE, cfg.duration_ms);
             #[cfg(target_os = "windows")]
             let _com = match platform::init_com() {

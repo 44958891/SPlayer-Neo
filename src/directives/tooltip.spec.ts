@@ -1,336 +1,230 @@
-/* eslint-disable vue/one-component-per-file -- 测试替身组件集中声明在本文件内，属测试脚手架而非业务组件 */
 import { mount } from "@vue/test-utils";
 import type { VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, nextTick, ref, withDirectives } from "vue";
-import {
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogOverlay,
-  DialogPortal,
-  DialogRoot,
-  DialogTitle,
-} from "reka-ui";
+import type { VNode } from "vue";
 import { vTooltip } from "./tooltip";
-import SButton from "@/components/ui/SButton.vue";
-import SDialog from "@/components/ui/SDialog.vue";
-
-/** 共享浮层查询 */
-const layer = () => document.getElementById("s-tooltip-layer");
-/** 浮层是否处于可见态 */
-const visible = (): boolean => layer()?.classList.contains("s-tooltip--visible") ?? false;
 
 /**
  * 构造带 v-tooltip 的最简触发组件
  * @param value - 指令绑定值
+ * @param attrs - 附加属性
+ * @param children - 子节点内容，默认带可见文本
  */
-const TipHost = (value: () => unknown) =>
+const TipHost = (
+  value: () => unknown,
+  attrs: Record<string, unknown> = {},
+  children: string | VNode = "target",
+) =>
   defineComponent({
     render() {
-      return withDirectives(h("div", { class: "tip-target" }, "target"), [[vTooltip, value()]]);
+      return withDirectives(h("div", { class: "tip-target", ...attrs }, children), [
+        [vTooltip, value()],
+      ]);
     },
   });
-
-/** 挂载一个带提示的触发元素（attachTo 保证 isConnected，指令才会调度显示） */
-const mountTip = (value: unknown): VueWrapper =>
-  mount(
-    TipHost(() => value),
-    {
-      attachTo: document.body,
-    },
-  );
 
 let wrapper: VueWrapper | null = null;
 
+/** 断言文档中不存在任何提示层与 tooltip 角色 */
+const expectNoLayer = (): void => {
+  expect(document.getElementById("s-tooltip-layer")).toBeNull();
+  expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(0);
+};
+
 beforeEach(() => {
+  // 若实现残留任何延迟显示定时器，推进时间后必然出现提示层，以此证伪
   vi.useFakeTimers();
-  // 同步执行 RAF，保证淡入类名即时可断言
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    cb(0);
-    return 1;
-  });
-  vi.stubGlobal("cancelAnimationFrame", () => {});
 });
 
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
-  document.getElementById("s-tooltip-layer")?.remove();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-describe("v-tooltip 显示与清理", () => {
-  it("hover 后按默认 300ms 延迟显示，aria-describedby 同步挂载", async () => {
-    wrapper = mountTip("提示文本");
-    await wrapper.trigger("mouseenter");
-    expect(layer()).toBeNull();
-    vi.advanceTimersByTime(299);
-    expect(layer()).toBeNull();
-    vi.advanceTimersByTime(1);
-    expect(visible()).toBe(true);
-    expect(layer()?.textContent).toBe("提示文本");
-    expect(wrapper.element.getAttribute("aria-describedby")).toContain("s-tooltip-layer");
-  });
-
-  it("leave 立即隐藏并清掉自己的 aria-describedby token", async () => {
-    wrapper = mountTip("文本");
-    wrapper.element.setAttribute("aria-describedby", "other-desc");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    await wrapper.trigger("mouseleave");
-    expect(visible()).toBe(false);
-    expect(wrapper.element.getAttribute("aria-describedby")).toBe("other-desc");
-    vi.advanceTimersByTime(200);
-    expect(layer()).toBeNull();
-  });
-
-  it("Esc / 窗口滚动 / 失焦都会立即收起", async () => {
-    wrapper = mountTip("文本");
-    const show = async () => {
-      await wrapper!.trigger("mouseenter");
-      vi.advanceTimersByTime(300);
-    };
-
-    await show();
-    expect(visible()).toBe(true);
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(visible()).toBe(false);
-
-    await show();
-    window.dispatchEvent(new Event("scroll"));
-    expect(visible()).toBe(false);
-
-    await show();
-    window.dispatchEvent(new Event("blur"));
-    expect(visible()).toBe(false);
-  });
-
-  it("按下收起后同目标不复现，移开重新进入才恢复", async () => {
-    wrapper = mountTip("文本");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-    await wrapper.trigger("pointerdown");
-    expect(visible()).toBe(false);
-    vi.advanceTimersByTime(600);
-    expect(visible()).toBe(false);
-    await wrapper.trigger("mouseleave");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-  });
-
-  it("真实 button 的 pointerdown 后紧随 focusin 保持抑制，按住期间不复现，移开再进入可显示", async () => {
-    wrapper = mountTip("文本");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-    // 真实浏览器中 pointerdown 会立即聚焦按钮，此处复现 pointerdown → focusin 序列
-    await wrapper.trigger("pointerdown");
-    await wrapper.trigger("focusin");
-    vi.advanceTimersByTime(600);
-    expect(visible()).toBe(false);
-    // 指针真正移开后重新进入，抑制解除并恢复显示
-    await wrapper.trigger("mouseleave");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-  });
-
-  it("键盘 focus 可正常显示（无 pointerPressed 时不抑制）", async () => {
-    wrapper = mountTip("文本");
-    await wrapper.trigger("focusin");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-    await wrapper.trigger("focusout");
-    expect(visible()).toBe(false);
-  });
-
-  it("卸载时收起并摘出浮层", async () => {
-    wrapper = mountTip("文本");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-    wrapper.unmount();
-    wrapper = null;
-    vi.advanceTimersByTime(200);
-    expect(layer()).toBeNull();
-  });
-});
-
-describe("v-tooltip 绑定值", () => {
-  it("对象形式支持 placement 与自定义 delay", async () => {
-    wrapper = mountTip({ content: "靠右", placement: "right", delay: 0 });
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(0);
-    expect(visible()).toBe(true);
-    expect(layer()?.dataset.placement).toBe("right");
-  });
-
-  it("falsy 与 disabled 不显示", async () => {
-    const source = { value: undefined as unknown };
+describe("v-tooltip 无浮层", () => {
+  it("hover 与 focus 后推进 1s 也不出现提示层，不写 aria-describedby", async () => {
     wrapper = mount(
-      TipHost(() => source.value),
+      TipHost(() => "提示文本"),
       { attachTo: document.body },
     );
     await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(layer()).toBeNull();
-
-    source.value = { content: "x", disabled: true };
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(layer()).toBeNull();
+    await wrapper.trigger("focusin");
+    vi.advanceTimersByTime(1000);
+    expectNoLayer();
+    expect(wrapper.element.getAttribute("aria-describedby")).toBeNull();
+    expect(wrapper.element.getAttribute("title")).toBeNull();
   });
 
-  it("值更新即时刷新活动浮层，更新为禁用取消待显示", async () => {
-    const tip = ref<string | undefined>("旧内容");
-    wrapper = mount(
-      TipHost(() => tip.value),
-      { attachTo: document.body },
-    );
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(layer()?.textContent).toBe("旧内容");
-
-    tip.value = "新内容";
-    await nextTick();
-    expect(layer()?.textContent).toBe("新内容");
-
-    await wrapper.trigger("mouseleave");
-    await wrapper.trigger("mouseenter");
-    tip.value = undefined;
-    await nextTick();
-    vi.advanceTimersByTime(300);
-    expect(layer()).toBeNull();
-  });
-});
-
-describe("v-tooltip 边缘避让", () => {
-  it("上方无空间时翻转到下方", async () => {
-    wrapper = mountTip("文本");
-    vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
-      top: 4,
-      bottom: 24,
-      left: 100,
-      right: 140,
-      width: 40,
-      height: 20,
-      x: 100,
-      y: 4,
-      toJSON: () => ({}),
-    } as DOMRect);
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(layer()?.dataset.placement).toBe("bottom");
-  });
-
-  it("视口边缘钳制不出屏，两轴都收敛", async () => {
-    wrapper = mountTip("很长的提示文本用于撑宽浮层测量");
-    vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
-      top: 700,
-      bottom: 720,
-      left: 0,
-      right: 30,
-      width: 30,
-      height: 20,
-      x: 0,
-      y: 700,
-      toJSON: () => ({}),
-    } as DOMRect);
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    // happy-dom 浮层尺寸为零宽，断言坐标收敛在视口内
-    expect(Number(layer()?.style.left.replace("px", ""))).toBeGreaterThanOrEqual(0);
-    expect(Number(layer()?.style.top.replace("px", ""))).toBeGreaterThanOrEqual(0);
-  });
-});
-
-describe("v-tooltip 与真实 SDialog 生命周期", () => {
-  it("焦点提示在 open=false 后 400ms 内随内容卸载清理，body 无残留 tooltip", async () => {
+  it("点击与按下不受影响，点击处理器正常触发", async () => {
+    const onClick = vi.fn();
     const Host = defineComponent({
-      components: { SDialog, SButton },
-      data: () => ({ open: true }),
-      template: `
-        <SDialog :open="open" title="演示" @update:open="open = $event">
-          <button v-tooltip="'对话框内提示'" data-test="inner" class="inner-tip">内嵌按钮</button>
-          <template #footer>
-            <SButton data-test="close" @click="open = false">关闭</SButton>
-          </template>
-        </SDialog>
-      `,
-    });
-    wrapper = mount(Host, {
-      attachTo: document.body,
-      global: {
-        directives: { tooltip: vTooltip },
-        components: {
-          DialogRoot,
-          DialogPortal,
-          DialogOverlay,
-          DialogContent,
-          DialogTitle,
-          DialogDescription,
-          DialogClose,
-        },
-        stubs: { IconLucideX: { template: "<svg />" } },
+      render() {
+        return withDirectives(h("button", { class: "tip-btn", onClick }, "按钮"), [
+          [vTooltip, "提示"],
+        ]);
       },
     });
-    await nextTick();
-    await nextTick();
+    wrapper = mount(Host, { attachTo: document.body });
+    await wrapper.trigger("pointerdown");
+    await wrapper.trigger("click");
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expectNoLayer();
+  });
 
-    const btn = document.body.querySelector('[data-test="inner"]') as HTMLElement;
-    const closeBtn = document.body.querySelector('[data-test="close"]') as HTMLElement;
-    expect(btn).toBeTruthy();
-    btn.focus();
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
-    expect(btn.getAttribute("aria-describedby")).toContain("s-tooltip-layer");
-
-    closeBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    expect(visible()).toBe(false);
-    closeBtn.dispatchEvent(new Event("click", { bubbles: true }));
-    await nextTick();
-    await nextTick();
-    vi.advanceTimersByTime(400);
-    expect(document.querySelectorAll('[role="tooltip"]').length).toBe(0);
-    expect(btn.getAttribute("aria-describedby")).toBeNull();
+  it("卸载后不残留指令写入的 aria-label", () => {
+    wrapper = mount(
+      TipHost(() => "文本", {}, h("span", { "aria-hidden": "true" })),
+      {
+        attachTo: document.body,
+      },
+    );
+    const el = wrapper.element;
+    expect(el.getAttribute("aria-label")).toBe("文本");
+    wrapper.unmount();
+    wrapper = null;
+    expect(el.hasAttribute("aria-label")).toBe(false);
+    expectNoLayer();
   });
 });
 
-describe("v-tooltip 与组件浮层互斥", () => {
-  it("组件浮层打开期间抑制指令浮层，关闭后恢复", async () => {
-    const { holdComponentTooltip, releaseComponentTooltip } = await import("./tooltip");
-    wrapper = mountTip("文本");
-
-    await wrapper.trigger("mouseenter");
-    holdComponentTooltip();
-    vi.advanceTimersByTime(300);
-    expect(layer()).toBeNull();
-
-    releaseComponentTooltip();
-    vi.advanceTimersByTime(300);
-    expect(layer()).toBeNull();
-
-    await wrapper.trigger("mouseleave");
-    await wrapper.trigger("mouseenter");
-    vi.advanceTimersByTime(300);
-    expect(visible()).toBe(true);
+describe("v-tooltip 可访问名称", () => {
+  it("无任何名称的元素以内容补充 aria-label", () => {
+    wrapper = mount(
+      TipHost(() => "图标按钮", {}, h("span", { "aria-hidden": "true" })),
+      {
+        attachTo: document.body,
+      },
+    );
+    expect(wrapper.element.getAttribute("aria-label")).toBe("图标按钮");
   });
-});
 
-describe("v-tooltip 原生 title", () => {
+  it("有可见文本的元素不再补充 aria-label", () => {
+    wrapper = mount(
+      TipHost(() => "提示"),
+      { attachTo: document.body },
+    );
+    expect(wrapper.element.getAttribute("aria-label")).toBeNull();
+  });
+
+  it("显式 aria-label 与 aria-labelledby 保持原值", () => {
+    const labeled = mount(
+      TipHost(() => "提示", { "aria-label": "自定义名称" }),
+      {
+        attachTo: document.body,
+      },
+    );
+    const listedBy = mount(
+      TipHost(() => "提示", { "aria-labelledby": "other-id" }),
+      {
+        attachTo: document.body,
+      },
+    );
+    expect(labeled.element.getAttribute("aria-label")).toBe("自定义名称");
+    expect(listedBy.element.getAttribute("aria-labelledby")).toBe("other-id");
+    expect(listedBy.element.hasAttribute("aria-label")).toBe(false);
+    labeled.unmount();
+    listedBy.unmount();
+  });
+
   it("挂载时移除残留原生 title，避免双重提示", () => {
     const Host = defineComponent({
       render() {
-        return withDirectives(h("div", { class: "tip-target", title: "原生提示" }), [
+        return withDirectives(h("div", { class: "tip-target", title: "原生提示" }, "目标"), [
           [vTooltip, "文本"],
         ]);
       },
     });
     wrapper = mount(Host, { attachTo: document.body });
+    expect(wrapper.element.hasAttribute("title")).toBe(false);
+  });
+
+  it("falsy、空内容与 disabled 都不写名称", () => {
+    const empty = mount(
+      TipHost(() => undefined, {}, ""),
+      { attachTo: document.body },
+    );
+    const blank = mount(
+      TipHost(() => "", {}, ""),
+      { attachTo: document.body },
+    );
+    const disabled = mount(
+      TipHost(() => ({ content: "x", disabled: true }), {}, ""),
+      {
+        attachTo: document.body,
+      },
+    );
+    expect(empty.element.hasAttribute("aria-label")).toBe(false);
+    expect(blank.element.hasAttribute("aria-label")).toBe(false);
+    expect(disabled.element.hasAttribute("aria-label")).toBe(false);
+    empty.unmount();
+    blank.unmount();
+    disabled.unmount();
+  });
+
+  it("内容更新跟随刷新，转禁用后回收指令写入的标签", async () => {
+    const tip = ref<{ content: string; disabled?: boolean }>({ content: "旧内容" });
+    wrapper = mount(
+      TipHost(() => tip.value, {}, ""),
+      { attachTo: document.body },
+    );
+    expect(wrapper.element.getAttribute("aria-label")).toBe("旧内容");
+
+    tip.value = { content: "新内容" };
+    await nextTick();
+    expect(wrapper.element.getAttribute("aria-label")).toBe("新内容");
+
+    tip.value = { content: "新内容", disabled: true };
+    await nextTick();
+    expect(wrapper.element.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("外部改写 aria-label 后指令放弃所有权，不覆盖外部名称", async () => {
+    const tip = ref("初始名称");
+    wrapper = mount(
+      TipHost(() => tip.value, {}, ""),
+      { attachTo: document.body },
+    );
+    expect(wrapper.element.getAttribute("aria-label")).toBe("初始名称");
+
+    wrapper.element.setAttribute("aria-label", "外部名称");
+    tip.value = "更新内容";
+    await nextTick();
+    expect(wrapper.element.getAttribute("aria-label")).toBe("外部名称");
+  });
+
+  it("补充名称后出现可见文本时回收标签让位文本", async () => {
+    const text = ref("");
+    const Host = defineComponent({
+      render() {
+        const children = text.value ? text.value : h("span", { "aria-hidden": "true" });
+        return withDirectives(h("div", { class: "tip-target" }, children), [[vTooltip, "提示"]]);
+      },
+    });
+    wrapper = mount(Host, { attachTo: document.body });
+    expect(wrapper.element.getAttribute("aria-label")).toBe("提示");
+
+    text.value = "现在有文字";
+    await nextTick();
+    expect(wrapper.element.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("更新时仍剥离动态写入的原生 title", async () => {
+    const withTitle = ref(false);
+    const Host = defineComponent({
+      render() {
+        const attrs = withTitle.value ? { title: "动态标题" } : {};
+        return withDirectives(h("div", { class: "tip-target", ...attrs }, "目标"), [
+          [vTooltip, "提示"],
+        ]);
+      },
+    });
+    wrapper = mount(Host, { attachTo: document.body });
+    expect(wrapper.element.hasAttribute("title")).toBe(false);
+
+    withTitle.value = true;
+    await nextTick();
     expect(wrapper.element.hasAttribute("title")).toBe(false);
   });
 });

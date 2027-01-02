@@ -23,7 +23,7 @@ import { handleEvent } from "./events";
 import type { RepeatMode, ShuffleMode } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
-import { useStatusStore } from "@/stores/status";
+import { flushPersistedPosition, useStatusStore } from "@/stores/status";
 import { useStreamingStore } from "@/stores/streaming";
 import { usePluginsStore } from "@/stores/plugins";
 import { useHistoryStore } from "@/stores/history";
@@ -140,7 +140,7 @@ const QUALITY_ASSESSABLE_PROVIDERS: ReadonlySet<string> = new Set(["official", "
 
 /**
  * 单曲级失败兜底
- * 达到连续失败上限 / 队列长度则交 onQueueEnded 停下
+ * 达到连续失败上限 / 队列长度则交 onQueueEnded 停下；私人 FM 不写队列，只用硬上限
  * @param myToken - 调用方进入失败路径时的 token 快照
  * @param getCurrentToken - 取该 token 的最新值，setTimeout 触发时再次比对
  * @param autoPlay - 跳曲后是否自动播放
@@ -151,10 +151,9 @@ const skipOnFailure = async (
   autoPlay = true,
 ): Promise<void> => {
   consecutiveFailures++;
-  if (
-    consecutiveFailures >= MAX_CONSECUTIVE_FAILURES ||
-    consecutiveFailures >= queue.queueLength.value
-  ) {
+  const reachedQueueEnd =
+    !useStatusStore().fmMode && consecutiveFailures >= queue.queueLength.value;
+  if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES || reachedQueueEnd) {
     const reachedMax = consecutiveFailures >= MAX_CONSECUTIVE_FAILURES;
     consecutiveFailures = 0;
     await onQueueEnded();
@@ -1087,7 +1086,9 @@ export const play = async (): Promise<void> => {
     return;
   }
   if ((status.state === "stopped" || status.state === "idle") && status.currentTrack) {
-    const memoryPos = status.position;
+    // 队列播完后记忆位置停在曲尾，重播回退到开头，避免加载后立即再次结束
+    const memoryPos =
+      status.duration > 0 && status.position >= status.duration ? 0 : status.position;
     await loadTrack(status.currentTrack, status.currentPlaybackContext);
     if (useSettingsStore().system.player.rememberLastTrack && memoryPos > 0) {
       await seek(memoryPos);
@@ -1208,6 +1209,7 @@ export const seek = async (posMs: number, operationToken?: number): Promise<void
   if (result.success) {
     status.position = posMs;
     playback.setCurrentTime(posMs);
+    flushPersistedPosition();
   }
 };
 
@@ -1224,6 +1226,7 @@ export const markSeek = (posMs: number): void => {
   status.position = posMs;
   playback.setCurrentTime(posMs);
   seekTarget = posMs;
+  flushPersistedPosition();
 };
 
 /**

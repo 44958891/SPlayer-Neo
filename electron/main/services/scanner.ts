@@ -21,6 +21,8 @@ import { getCueAudioPath, parseCueSheet, extractCuePath } from "./cue";
 import { readFileAutoEncoding } from "@main/utils/encoding";
 
 let scanning = false;
+/** 扫描代次：startScan / cancelScan 递增，使旧回调（progress 批次、done 收尾）的滞后写入全部作废 */
+let scanGeneration = 0;
 
 /** 路径比较键，Windows 下保持大小写不敏感 */
 const pathKey = (value: string): string => {
@@ -58,12 +60,26 @@ export const scannedToUpsert = (track: JsScannedTrack): UpsertTrack => {
   };
 };
 
-/** 同步 CUE 虚拟曲目到曲库 */
+/** 既有 CUE 分轨组：mtime 为 cue 文件印章，时长/大小为分轨解析时引用音频的印章 */
+interface CueGroup {
+  mtime: number;
+  paths: string[];
+  /** 容器整轨的入库路径 */
+  audioPath?: string;
+  /** 解析时音频总时长（末分轨 cueEndMs），用于识别音频被整文件替换 */
+  audioDurationMs?: number;
+  /** 解析时音频文件大小（分轨行 file_size） */
+  audioFileSize?: number;
+}
+
+/** 同步 CUE 虚拟曲目到曲库；代次已过期（已取消/新一轮扫描接管）时不做任何写回 */
 const syncCueTracks = async (
+  generation: number,
   cueFiles: string[],
   dirs: string[],
   unavailableDirs: string[] = [],
 ): Promise<number> => {
+  if (generation !== scanGeneration) return 0;
   const allTracks = getAllTracks();
   // 真实音频文件
   const audioByPath = new Map(
@@ -72,13 +88,26 @@ const syncCueTracks = async (
     ),
   );
   // 跳过未变化的 CUE
-  const existingByCue = new Map<string, { mtime: number; paths: string[] }>();
+  const existingByCue = new Map<string, CueGroup>();
   for (const track of allTracks) {
     if (!track.cuePath || !track.path) continue;
     const key = pathKey(track.cuePath);
     const group = existingByCue.get(key);
-    if (group) group.paths.push(track.path);
-    else existingByCue.set(key, { mtime: track.mtime ?? -1, paths: [track.path] });
+    if (group) {
+      group.paths.push(track.path);
+      // 末分轨 cueEndMs 即解析时音频总时长，取最大值
+      if (track.cueEndMs !== undefined && track.cueEndMs > (group.audioDurationMs ?? -1)) {
+        group.audioDurationMs = track.cueEndMs;
+      }
+    } else {
+      existingByCue.set(key, {
+        mtime: track.mtime ?? -1,
+        paths: [track.path],
+        audioPath: track.cueAudioPath,
+        audioDurationMs: track.cueEndMs,
+        audioFileSize: track.fileSize,
+      });
+    }
   }
 
   const upserts: UpsertTrack[] = [];
@@ -88,10 +117,18 @@ const syncCueTracks = async (
     try {
       const cueStat = await fs.stat(cuePath);
       const existing = existingByCue.get(pathKey(cuePath));
-      // .cue 未变化
+      // .cue 未变化：仍需核对引用音频没有整文件被替换，否则分轨时长/音质过期
       if (existing && existing.mtime === cueStat.mtimeMs) {
-        for (const trackPath of existing.paths) nextPaths.add(trackPath);
-        continue;
+        const audio = existing.audioPath ? audioByPath.get(pathKey(existing.audioPath)) : undefined;
+        // 容器行缺失（音频未入库/不可达）时无从比对，按原样保留
+        const audioIntact =
+          !audio ||
+          (audio.duration === existing.audioDurationMs &&
+            audio.fileSize === existing.audioFileSize);
+        if (audioIntact) {
+          for (const trackPath of existing.paths) nextPaths.add(trackPath);
+          continue;
+        }
       }
       const content = await readFileAutoEncoding(cuePath);
       const audioPath = getCueAudioPath(content, cuePath);
@@ -136,6 +173,8 @@ const syncCueTracks = async (
     }
   }
 
+  // 写回前复核代次：取消/新一轮扫描后丢弃本次累积的全部写入
+  if (generation !== scanGeneration) return 0;
   if (upserts.length > 0) upsertTracks(upserts);
   const stalePaths = getCueTrackPathsByDirs(dirs).filter((trackPath) => {
     if (nextPaths.has(trackPath)) return false;
@@ -148,13 +187,24 @@ const syncCueTracks = async (
   return nextPaths.size;
 };
 
-/** 完成 Rust 扫描后的收尾同步 */
-const finishScan = async (dirs: string[], event: JsScanEvent): Promise<void> => {
+/** 完成 Rust 扫描后的收尾同步；代次已过期时整体作废，不写回也不复位扫描状态 */
+const finishScan = async (
+  generation: number,
+  dirs: string[],
+  event: JsScanEvent,
+): Promise<void> => {
+  if (generation !== scanGeneration) return;
   if (event.removedPaths && event.removedPaths.length > 0) {
     deleteTracksByPaths(event.removedPaths);
     libraryLog.info(`清理 ${event.removedPaths.length} 个已删除文件`);
   }
-  const cueCount = await syncCueTracks(event.cueFiles ?? [], dirs, event.unavailableDirs ?? []);
+  const cueCount = await syncCueTracks(
+    generation,
+    event.cueFiles ?? [],
+    dirs,
+    event.unavailableDirs ?? [],
+  );
+  if (generation !== scanGeneration) return;
   scanning = false;
   broadcast("library:scanProgress", {
     phase: "done",
@@ -182,6 +232,9 @@ export const startScan = (dirs: string[], incremental = true): void => {
     return;
   }
 
+  // 新代次作废上一轮在途回调（含已排队未处理的 done 收尾），防止旧收尾写回并干扰新一轮扫描
+  scanGeneration++;
+  const generation = scanGeneration;
   scanning = true;
   libraryLog.info(`开始扫描 ${dirs.length} 个目录 (增量=${incremental})`);
 
@@ -194,8 +247,8 @@ export const startScan = (dirs: string[], incremental = true): void => {
     (event: JsScanEvent) => {
       switch (event.eventType) {
         case "progress": {
-          // 已取消则丢弃滞后批次，避免写回已删除目录的曲目
-          if (!scanning) break;
+          // 非当前代次（已取消/新一轮接管）或已收尾：丢弃滞后批次，避免写回已删除目录的曲目
+          if (generation !== scanGeneration || !scanning) break;
           // 批量写入数据库
           if (event.tracks && event.tracks.length > 0) {
             upsertTracks(event.tracks.map(scannedToUpsert));
@@ -209,14 +262,17 @@ export const startScan = (dirs: string[], incremental = true): void => {
           break;
         }
         case "done": {
-          void finishScan(dirs, event).catch((error) => {
-            scanning = false;
+          void finishScan(generation, dirs, event).catch((error) => {
             libraryLog.error("扫描收尾失败:", error);
-            broadcast("library:scanProgress", {
-              phase: "done",
-              total: event.total,
-              scanned: event.scanned,
-            });
+            // 只有当前代次负责复位扫描状态并广播；过期收尾不得影响新一轮扫描
+            if (generation === scanGeneration) {
+              scanning = false;
+              broadcast("library:scanProgress", {
+                phase: "done",
+                total: event.total,
+                scanned: event.scanned,
+              });
+            }
           });
           break;
         }
@@ -230,6 +286,8 @@ export const startScan = (dirs: string[], incremental = true): void => {
 /** 取消正在进行的扫描 */
 export const cancelScan = (): void => {
   if (!scanning) return;
+  // 先递增代次：取消后触发的旧 progress/done 回调全部因代次不符被丢弃
+  scanGeneration++;
   const engine = getEngine();
   engine.cancelScan();
   scanning = false;

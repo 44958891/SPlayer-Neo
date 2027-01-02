@@ -220,7 +220,7 @@ export const createArtistAvatarProviders = (apis: ArtistAvatarApis): ArtistAvata
       .slice(0, VERIFY_BUDGET);
 
   /**
-   * 单平台裁胜者：有证据时取已核对候选中最高名字层级的唯一者，无证据时仅接受全等层级唯一者；
+   * 单平台裁胜者：自动匹配必须有作品证据，取已核对候选中最高名字层级的唯一者；
    * 同层并列或无头像均视为不可解析
    * @returns 胜者或 undefined
    */
@@ -228,9 +228,8 @@ export const createArtistAvatarProviders = (apis: ArtistAvatarApis): ArtistAvata
     verified: VerifiedBox[],
     evidence: EvidenceInput,
   ): VerifiedBox | undefined => {
-    const pool = evidence.hasEvidence
-      ? verified.filter((box) => box.confirmed)
-      : verified.filter((box) => box.tier >= 2);
+    if (!evidence.hasEvidence) return undefined;
+    const pool = verified.filter((box) => box.confirmed);
     if (!pool.length) return undefined;
     const maxTier = Math.max(...pool.map((box) => box.tier));
     const top = pool.filter((box) => box.tier === maxTier);
@@ -359,9 +358,19 @@ export const createArtistAvatarProviders = (apis: ArtistAvatarApis): ArtistAvata
       );
 
     const limit = Math.max(1, asNumber(request.limit) ?? DEFAULT_CANDIDATE_LIMIT);
-    const candidates = sortBoxes(verified)
-      .slice(0, limit)
-      .map((box) => box.candidate);
+    const sorted = sortBoxes(verified);
+    // 手动选择先保留各源最佳候选，避免同名结果挤满有限展示名额
+    const selected: VerifiedBox[] = [];
+    if (wantAll) {
+      for (const source of sources) {
+        const best = sorted.find((box) => box.candidate.platform === source.platform);
+        if (best) selected.push(best);
+      }
+    }
+    for (const box of sorted) {
+      if (!selected.includes(box)) selected.push(box);
+    }
+    const candidates = sortBoxes(selected.slice(0, limit)).map((box) => box.candidate);
     const resolved = winner?.candidate;
     return resolved ? { candidates, resolved, ambiguous: false } : { candidates, ambiguous: true };
   };

@@ -114,6 +114,8 @@ const mountDialog = (props: Record<string, unknown> = {}): VueWrapper =>
         IconLucideCircleAlert: true,
         IconLucideSquare: true,
         IconLucidePlay: true,
+        IconLucideImagePlus: true,
+        IconLucideArrowLeft: true,
       },
     },
   });
@@ -121,6 +123,10 @@ const mountDialog = (props: Record<string, unknown> = {}): VueWrapper =>
 /** 按文案查找操作按钮 */
 const findButton = (wrapper: VueWrapper, text: string) =>
   wrapper.findAll(".sbutton-stub").find((button) => button.text().includes(text));
+
+/** 找批量行内的手动入口按钮（按行序） */
+const findManualButtons = (wrapper: VueWrapper) =>
+  wrapper.findAll("button").filter((button) => button.text().includes("手动选择"));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -329,5 +335,122 @@ describe("歌手头像对话框", () => {
 
     // 关闭后不重启批量
     expect(mocks.startBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("batch 行内手动入口打开对应歌手的编辑视图且不取消批量", async () => {
+    mocks.getCandidates.mockResolvedValueOnce([candidate("乙候选", "qqmusic", "y-id")]);
+    const wrapper = mountDialog({
+      mode: "batch",
+      artistName: undefined,
+      artists: [
+        { name: "甲", trackCount: 1 },
+        { name: "乙", trackCount: 1 },
+      ],
+    });
+    await flushPromises();
+    expect(mocks.startBatch).toHaveBeenCalledTimes(1);
+
+    // 点第二行的手动入口：切到乙的单个编辑视图，只拉乙的候选
+    const manualButtons = findManualButtons(wrapper);
+    expect(manualButtons).toHaveLength(2);
+    expect(manualButtons[1]!.attributes("aria-label")).toContain("乙");
+    await manualButtons[1]!.trigger("click");
+    await flushPromises();
+
+    expect(mocks.getCandidates).toHaveBeenCalledTimes(1);
+    expect(mocks.getCandidates).toHaveBeenCalledWith("乙", []);
+    expect(wrapper.text()).toContain("乙候选");
+    expect(wrapper.text()).toContain("官方候选");
+    expect(wrapper.text()).toContain("返回批量");
+
+    // 切换编辑视图不取消批量队列，也不重启批量
+    expect(mocks.cancelQueue).not.toHaveBeenCalled();
+    expect(mocks.startBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("手动编辑返回批量：进度保持、手动结果入列，显式停止仍取消一次", async () => {
+    const wrapper = mountDialog({
+      mode: "batch",
+      artistName: undefined,
+      artists: [
+        { name: "甲", trackCount: 1 },
+        { name: "乙", trackCount: 1 },
+      ],
+    });
+    await flushPromises();
+    const onResolvedCb = mocks.onResolved.mock.calls[0][0] as (rec: ArtistAvatarRecord) => void;
+
+    // 甲先在批量里结算
+    const missRecord = record({ key: "甲", name: "甲", status: "missing", revision: 1 });
+    await applyStore(missRecord);
+    onResolvedCb(missRecord);
+    await flushPromises();
+
+    // 进入乙的手动编辑并应用候选：结果写入库并锁定
+    mocks.getCandidates.mockResolvedValueOnce([candidate("乙候选", "netease", "y-id")]);
+    await findManualButtons(wrapper)[1]!.trigger("click");
+    await flushPromises();
+    const lockedRecord = record({
+      key: "乙",
+      name: "乙",
+      status: "ready",
+      locked: true,
+      lockSource: "manual-candidate",
+      avatar: "artist-avatar://b.jpg",
+      revision: 2,
+    });
+    mocks.applyCandidate.mockResolvedValueOnce(lockedRecord);
+    await applyStore(lockedRecord);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("乙候选"))!
+      .trigger("click");
+    await flushPromises();
+    expect(mocks.startBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.cancelQueue).not.toHaveBeenCalled();
+
+    // 返回批量：快照与进度原样保留，乙的行体现手动锁定结果
+    await findButton(wrapper, "返回批量")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("已锁定");
+    expect(wrapper.text()).toContain("1/2");
+
+    // 运行中显式停止仍恰好取消一次
+    await findButton(wrapper, "停止")!.trigger("click");
+    await flushPromises();
+    expect(mocks.cancelQueue).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain("已停止");
+
+    // 乙的终态事件随后到达：手动结果计入汇总（新增数只算有图）
+    onResolvedCb(lockedRecord);
+    await flushPromises();
+    expect(wrapper.text()).toContain("已处理 2 位");
+    expect(wrapper.text()).toContain("已补齐 1 位");
+  });
+
+  it("手动编辑中关闭对话框恰好取消一次，重开回到批量列表并重新开始", async () => {
+    const wrapper = mountDialog({
+      mode: "batch",
+      artistName: undefined,
+      artists: [{ name: "甲", trackCount: 1 }],
+    });
+    await flushPromises();
+    await findManualButtons(wrapper)[0]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("返回批量");
+
+    // 编辑视图中关闭：批量取消一次，编辑视图复位
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+    expect(mocks.cancelQueue).toHaveBeenCalledTimes(1);
+    expect(mocks.startBatch).toHaveBeenCalledTimes(1);
+
+    // 重开：回到批量列表视图并重新开始
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    expect(mocks.startBatch).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain("开始补齐");
+    expect(wrapper.text()).not.toContain("返回批量");
+    expect(wrapper.text()).toContain("0/1");
   });
 });

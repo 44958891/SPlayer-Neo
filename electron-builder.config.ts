@@ -1,6 +1,7 @@
 import type { Configuration } from "electron-builder";
 import { readFileSync } from "node:fs";
 import { SUPPORTED_AUDIO_EXTENSIONS } from "./shared/utils/audioFile";
+import { publicAppVersion } from "./shared/utils/appVersion";
 
 /** 音频后缀注册为文件关联 */
 const fileAssociations = [...SUPPORTED_AUDIO_EXTENSIONS].map((extension) => {
@@ -13,6 +14,7 @@ const fileAssociations = [...SUPPORTED_AUDIO_EXTENSIONS].map((extension) => {
 });
 
 const packageVersion = JSON.parse(readFileSync("package.json", "utf8")).version as string;
+const displayVersion = publicAppVersion(packageVersion);
 const prereleaseChannel = /-(alpha|beta|nightly)(?:\.|$)/.exec(packageVersion)?.[1];
 const inferredUpdateChannel = prereleaseChannel ?? "latest";
 const updateChannel = process.env.UPDATE_CHANNEL ?? inferredUpdateChannel;
@@ -61,7 +63,25 @@ const config: Configuration = {
     "!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}",
     "!**/*.{d.ts,ts,map,md}",
     "!**/{CHANGELOG,README,readme}*",
-    "!**/node_modules/better-sqlite3/{deps,src}/**",
+    "!**/node_modules/better-sqlite3/{deps,src,build}/**",
+    "!**/node_modules/better-sqlite3/binding.gyp",
+    "!**/node_modules/node-addon-api/**",
+    ...(process.platform === "win32"
+      ? [
+          "!public/appx/**",
+          "!public/entitlements.mac.plist",
+          "!public/icons/icon.icns",
+          "!public/icons/{favicon,logo}.ico",
+          "!public/logo.ico",
+          "!public/robots.txt",
+          "!out/renderer/appx/**",
+          "!out/renderer/entitlements.mac.plist",
+          "!out/renderer/icons/icon.icns",
+          "!out/renderer/icons/{favicon,logo}.ico",
+          "!out/renderer/logo.ico",
+          "!out/renderer/robots.txt",
+        ]
+      : []),
   ],
   // 保留的语言
   electronLanguages: ["zh-CN", "en-US"],
@@ -112,7 +132,7 @@ const config: Configuration = {
   win: {
     executableName: "SPlayer-Next",
     icon: "public/icons/logo.ico",
-    artifactName: "SPlayerNeo-${version}-${arch}.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}.${ext}",
     forceCodeSigning: false,
     // 仅构建安装版；portable 已按需求移除
     target: ["nsis"],
@@ -127,7 +147,7 @@ const config: Configuration = {
     installerHeader: "build/installer/header.bmp",
     installerSidebar: "build/installer/sidebar.bmp",
     uninstallerSidebar: "build/installer/sidebar.bmp",
-    artifactName: "SPlayerNeo-${version}-${arch}-setup.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}-setup.${ext}",
     shortcutName: "SPlayer Next",
     uninstallDisplayName: "SPlayer Next",
     // 桌面快捷方式由自定义安装页（build/installer.nsh）询问；这里保留 FRESH_INSTALL 语义
@@ -140,12 +160,12 @@ const config: Configuration = {
     license: "build/license.txt",
   },
   portable: {
-    artifactName: "SPlayerNeo-${version}-${arch}-portable.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}-portable.${ext}",
   },
   mac: {
     executableName: "SPlayer-Next",
     icon: "public/icons/icon.icns",
-    artifactName: "SPlayerNeo-${version}-${arch}.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}.${ext}",
     identity: null,
     hardenedRuntime: false,
     notarize: false,
@@ -166,12 +186,12 @@ const config: Configuration = {
     target: ["dmg", "zip"],
   },
   dmg: {
-    artifactName: "SPlayerNeo-${version}-${arch}.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}.${ext}",
   },
   linux: {
     executableName: "SPlayer-Next",
     icon: "public/icons/favicon-512x512.png",
-    artifactName: "SPlayerNeo-${version}-${arch}.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}.${ext}",
     maintainer: "imsyy.top",
     category: "Audio;Music;AudioVideo;",
     target: ["AppImage", "deb", "rpm", "tar.gz", "pacman"],
@@ -179,10 +199,10 @@ const config: Configuration = {
     desktop: { entry: { MimeType: "x-scheme-handler/orpheus;" } },
   },
   appImage: {
-    artifactName: "SPlayerNeo-${version}-${arch}.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}.${ext}",
   },
   pacman: {
-    artifactName: "SPlayerNeo-${version}-${arch}.${ext}",
+    artifactName: "SPlayerNeo-" + displayVersion + "-${arch}.${ext}",
     depends: [
       "gtk3",
       "libnotify",

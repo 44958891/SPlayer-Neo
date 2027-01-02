@@ -324,20 +324,45 @@ const writeLyricFiles = async (req: DownloadRequest, audioPath: string): Promise
   if (req.tagOptions.saveTtml && req.ttmlText) await writeSidecar(`${base}.ttml`, req.ttmlText);
 };
 
-/** 等待渲染层补全解析；任务被取消/删除时经中断信号立即拒绝 */
+/** 渲染层解析回传的等待上限；渲染进程重载/漏回响应时不无限占用下载槽位 */
+const RESOLUTION_TIMEOUT_MS = 30000;
+
+/** 等待渲染层补全解析；任务被取消/删除时经中断信号立即拒绝，迟迟不回传则超时拒绝 */
 const waitForResolution = (taskId: string, signal: AbortSignal): Promise<DownloadResolution> =>
   new Promise((resolve, reject) => {
+    let timer: NodeJS.Timeout | null = setTimeout(() => {
+      timer = null;
+      resolutionGates.delete(taskId);
+      signal.removeEventListener("abort", onAbort);
+      reject(
+        Object.assign(new Error("resolution timeout"), {
+          errorCode: ErrorCode.URL_RESOLVE_FAILED,
+        }),
+      );
+    }, RESOLUTION_TIMEOUT_MS);
     const onAbort = (): void => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       resolutionGates.delete(taskId);
       reject(new Error("resolution aborted"));
     };
     const gate: ResolutionGate = {
       resolve: (res) => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
         resolutionGates.delete(taskId);
         signal.removeEventListener("abort", onAbort);
         resolve(res);
       },
       reject: (err) => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
         resolutionGates.delete(taskId);
         signal.removeEventListener("abort", onAbort);
         reject(err);
@@ -783,6 +808,22 @@ export const cancel = (taskId: string): void => {
 const LYRIC_SIDECAR_EXTS = [".lrc", ".qrc", ".yrc", ".krc", ".ttml", ".lys"];
 
 /**
+ * unlink 并上报失败；目标本就不存在（ENOENT）视为已删除不告警
+ * @param target - 待删除文件路径
+ * @returns 是否已删除（含目标不存在的情况）
+ */
+const unlinkReported = async (target: string): Promise<boolean> => {
+  try {
+    await fsp.unlink(target);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return true;
+    downloadLog.warn(`删除文件失败 ${target}:`, err);
+    return false;
+  }
+};
+
+/**
  * 删除原音频文件的同名歌词附档（音质升级替换原文件时清理）
  * @param filePath - 被替换掉的原音频路径
  * @param keepAudioPath - 新文件路径；两者基名相同时，跳过新文件自己的附档
@@ -794,21 +835,26 @@ const deleteSourceSidecars = async (filePath: string, keepAudioPath?: string): P
     : null;
   // 同基名说明是"原地升级"，附档路径与新文件完全重合，删了就等于删掉刚写好的歌词
   if (keepBase !== null && keepBase === base) return;
-  await Promise.all(LYRIC_SIDECAR_EXTS.map((ext) => fsp.unlink(`${base}${ext}`).catch(() => {})));
+  await Promise.all(LYRIC_SIDECAR_EXTS.map((ext) => unlinkReported(`${base}${ext}`)));
 };
 
 /**
- * 删除已下载的音频文件及同名歌词文件
+ * 删除已下载的音频文件及同名歌词文件；音频被其他已完成任务共享引用时整体保留
  * @param filePath 音频文件路径
  */
 const deleteDownloadedFile = async (filePath: string): Promise<void> => {
-  await fsp.unlink(filePath).catch(() => {});
+  // 先删记录行再查引用：查到的即其他任务，命中则保留音频与附档，避免物理删除共用文件
+  if (db.hasOtherCompletedByPath(filePath)) {
+    downloadLog.info(`文件仍被其他下载记录引用，保留 ${filePath}`);
+    return;
+  }
+  await unlinkReported(filePath);
   const base = filePath.slice(0, filePath.length - path.extname(filePath).length);
-  await Promise.all(LYRIC_SIDECAR_EXTS.map((ext) => fsp.unlink(`${base}${ext}`).catch(() => {})));
+  await Promise.all(LYRIC_SIDECAR_EXTS.map((ext) => unlinkReported(`${base}${ext}`)));
 };
 
 /**
- * 删除一条任务记录
+ * 删除一条任务记录；落盘文件与歌词附档仅在无其他记录引用时删除，unlink 失败会记录告警
  * @param taskId 任务 ID
  */
 export const remove = (taskId: string): void => {

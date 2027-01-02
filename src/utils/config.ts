@@ -1,3 +1,5 @@
+import { publicAppVersion } from "@shared/utils/appVersion";
+
 /** 是否为开发环境 */
 export const isDev = import.meta.env.MODE === "development" || import.meta.env.DEV;
 
@@ -11,7 +13,8 @@ export const isMac = platform === "darwin";
 export const isLinux = platform === "linux";
 
 /** 应用版本号 */
-export const APP_VERSION = __APP_VERSION__;
+export const APP_INTERNAL_VERSION = __APP_VERSION__;
+export const APP_VERSION = publicAppVersion(APP_INTERNAL_VERSION);
 
 /** 安装类型 */
 export const INSTALL_TYPE = window.api.system.installType;

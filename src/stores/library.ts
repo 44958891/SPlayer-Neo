@@ -89,32 +89,64 @@ export const useLibraryStore = defineStore("library", () => {
   };
 
   /**
-   * 写入头像记录：只拒绝更旧代次；manual 竞态由 backend revision 权威裁决
+   * 单条头像记录裁决：只拒绝更旧代次与同代次 ready→pending 回退；
+   * manual 竞态由 backend revision 权威裁决，锁定语义不在此重复判断
+   * @param existing - store 内现记录（可能为空）
+   * @param incoming - 待写入记录（key 已校验非空）
+   * @returns 是否接受写入
+   */
+  const acceptAvatarRecord = (
+    existing: ArtistAvatarRecord | undefined,
+    incoming: ArtistAvatarRecord,
+  ): boolean => {
+    if (existing && incoming.revision < existing.revision) return false;
+    // 同代次不允许 pending 状态回退已就绪记录，终态事件优先
+    return !(
+      existing &&
+      incoming.revision === existing.revision &&
+      existing.status === "ready" &&
+      incoming.status === "pending"
+    );
+  };
+
+  /**
+   * 批量写入头像记录：对调用时快照逐 key 裁决后一次替换 shallowRef，
+   * 消除逐条展开的平方复制成本；全部被拒时不动引用，避免无效触发派生计算
+   * @param records 记录映射（lookup 返回）或记录数组
+   */
+  const applyArtistAvatarRecords = (
+    records: Record<string, ArtistAvatarRecord> | ArtistAvatarRecord[],
+  ): void => {
+    const list = Array.isArray(records) ? records : Object.values(records ?? {});
+    if (list.length === 0) return;
+    const current = artistAvatarRecords.value;
+    let next: Record<string, ArtistAvatarRecord> | null = null;
+    for (const record of list) {
+      if (!record?.key) continue;
+      // 同批内重复 key 按顺序逐条裁决，与逐条写入等价
+      const existing = (next ?? current)[record.key];
+      if (!acceptAvatarRecord(existing, record)) continue;
+      if (!next) next = { ...current };
+      next[record.key] = record;
+    }
+    if (next) artistAvatarRecords.value = next;
+  };
+
+  /**
+   * 写入头像记录：单条终态事件沿用逐条路径
    * @param record 主进程推送的头像记录
    */
   const applyArtistAvatarRecord = (record: ArtistAvatarRecord): void => {
-    if (!record?.key) return;
-    const existing = artistAvatarRecords.value[record.key];
-    if (existing && record.revision < existing.revision) return;
-    // 同代次不允许 pending 状态回退已就绪记录，终态事件优先
-    if (
-      existing &&
-      record.revision === existing.revision &&
-      existing.status === "ready" &&
-      record.status === "pending"
-    ) {
-      return;
-    }
-    artistAvatarRecords.value = { ...artistAvatarRecords.value, [record.key]: record };
+    applyArtistAvatarRecords([record]);
   };
 
-  /** 只读快路径：批量查持久头像记录并写入 store（不发网络，不排队解析） */
+  /** 只读快路径：批量查持久头像记录并一次性写入 store（不发网络，不排队解析） */
   const lookupArtistAvatars = async (): Promise<void> => {
     const list = await getArtistList();
     if (!list.length) return;
     const res = await window.api.library.artistAvatarLookup(list.map((item) => item.name));
     if (!res.success || !res.data) return;
-    for (const record of Object.values(res.data)) applyArtistAvatarRecord(record);
+    applyArtistAvatarRecords(res.data);
   };
 
   /** 将曲目写入 IndexedDB 缓存 */
@@ -367,6 +399,7 @@ export const useLibraryStore = defineStore("library", () => {
     getArtistAvatar,
     getArtistAvatarRecord,
     applyArtistAvatarRecord,
+    applyArtistAvatarRecords,
     lookupArtistAvatars,
     getArtistList,
     getAlbumList,

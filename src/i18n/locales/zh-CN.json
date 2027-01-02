@@ -1112,8 +1112,15 @@
       "candidatesRetry": "重试",
       "chooseCandidate": "使用 {platform} 的 {name} 头像",
       "tagNetwork": "请求失败，稍后重试",
-      "tagInvalid": "头像内容无效"
-    }
+      "tagInvalid": "头像内容无效",
+      "batchManual": "手动选择",
+      "batchManualAria": "手动选择 {name} 的头像",
+      "backToBatch": "返回批量"
+    },
+    "artistSearchPlaceholder": "搜索本地歌手",
+    "artistSearchEmpty": "未找到匹配的本地歌手",
+    "albumSearchPlaceholder": "搜索本地专辑",
+    "albumSearchEmpty": "未找到匹配的本地专辑"
   },
   "settings": {
     "title": "设置",
@@ -2248,7 +2255,7 @@
     },
     "externalApiAllowLan": {
       "label": "允许局域网访问",
-      "description": "开启后局域网内的其他设备可通过本机 IP 访问，关闭时仅本机可访问"
+      "description": "开启后局域网内任意设备无需密钥即可通过本机 IP 控制播放器并读取播放信息，请仅在可信网络开启；关闭时仅本机可访问"
     },
     "externalApiPort": {
       "label": "监听端口",

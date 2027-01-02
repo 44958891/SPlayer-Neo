@@ -1,4 +1,3 @@
-/* eslint-disable vue/one-component-per-file -- 用替身组件在同一文件声明菜单与右键菜单观察点 */
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, reactive } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";

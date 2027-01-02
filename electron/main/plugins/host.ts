@@ -48,11 +48,12 @@ export const dispatchHostCall = async (
         data = pluginStorageGet(pluginId, args[0] as string);
         break;
       case "storage.set":
-        pluginStorageSet(pluginId, args[0] as string, args[1]);
+        // 等合并落盘完成后回包：resolve 即已持久化，失败原样回传插件
+        await pluginStorageSet(pluginId, args[0] as string, args[1]);
         data = undefined;
         break;
       case "storage.remove":
-        pluginStorageRemove(pluginId, args[0] as string);
+        await pluginStorageRemove(pluginId, args[0] as string);
         data = undefined;
         break;
       case "storage.keys":

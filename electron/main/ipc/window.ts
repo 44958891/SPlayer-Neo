@@ -115,6 +115,8 @@ export const registerWindowIpc = (): void => {
     ipcMain.handle("window:closeTaskbarLyric", () => closeTaskbarLyricWindow());
     // 查询任务栏歌词窗口是否打开
     ipcMain.handle("window:isTaskbarLyricOpen", () => !!getTaskbarLyricWindow());
+    // 查询任务栏歌词窗口当前实际可见状态（订阅 visibleState 前的初始值兜底）
+    ipcMain.handle("taskbarLyric:getVisibleState", () => !!getTaskbarLyricWindow()?.isVisible());
     ipcMain.on("taskbarLyric:setContentWidth", (_event, width: number) => {
       updateTaskbarLyricContentWidth(width);
     });
@@ -122,6 +124,7 @@ export const registerWindowIpc = (): void => {
     ipcMain.handle("window:toggleTaskbarLyric", () => false);
     ipcMain.handle("window:closeTaskbarLyric", () => undefined);
     ipcMain.handle("window:isTaskbarLyricOpen", () => false);
+    ipcMain.handle("taskbarLyric:getVisibleState", () => false);
   }
 
   // 主窗口控制

@@ -58,7 +58,7 @@ const handleInject = async (agent: McpAgentApp) => {
   if (agent.configured || !agent.injectable) return;
   injecting.value[agent.id] = true;
   try {
-    await window.api.mcp.injectAgentConfig(agent.id, toRaw(params.value));
+    await window.api.mcp.injectAgentConfig(agent.id);
     agent.configured = true;
     toast.success(t("settings.mcp.injectSuccess"));
   } catch (error) {

@@ -113,6 +113,8 @@ declare global {
         getDir: () => Promise<string>;
         pickDir: () => Promise<{ ok: boolean; dir: string; reason?: "canceled" | "notEmpty" }>;
         resetDir: () => Promise<string>;
+        /** 上报当前活动背景图，容量维护永不删除；null 解除，非 backgrounds 路径返回 false */
+        setActiveBackground: (src: string | null) => Promise<boolean>;
         song: {
           lookup: (cacheKey: string) => Promise<string | null>;
           /** 命中查询：附带随存的音质依据（旧缓存记录无 provenance，按未知来源处理） */
@@ -152,7 +154,7 @@ declare global {
         getStatus: () => Promise<McpStatus>;
         getClientConfigParams: () => Promise<McpClientConfigParams>;
         detectAgents: () => Promise<McpAgentApp[]>;
-        injectAgentConfig: (agentId: string, params: McpClientConfigParams) => Promise<boolean>;
+        injectAgentConfig: (agentId: string) => Promise<boolean>;
         onStatus: (callback: (status: McpStatus) => void) => () => void;
       };
       aiModel: AiModelApi;

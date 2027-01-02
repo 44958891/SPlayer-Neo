@@ -399,7 +399,8 @@ export const useSettingsStore = defineStore(
   {
     persist: {
       storage: localStorage,
-      omit: ["system"],
+      // system 由主进程存档；三个歌词窗口开关是运行时状态，IPC 查询失败时回退默认 false
+      omit: ["system", "isDesktopLyricOpen", "isDynamicIslandOpen", "isTaskbarLyricOpen"],
       afterHydrate: ({ store }) => {
         const { lyric, appearance, preset, player } = store as unknown as {
           lyric: LyricSettings;

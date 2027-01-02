@@ -114,7 +114,7 @@ const renderMyHeader = () =>
         variant: "tertiary",
         size: 26,
         round: true,
-        title: t("playlist.import.menuEntry"),
+        "aria-label": t("playlist.import.menuEntry"),
         onClick: handleImport,
       },
       { icon: () => h(IconLucideImport, { class: "size-3.5" }) },
@@ -164,7 +164,7 @@ const myPlaylistItems = computed<SMenuItem[]>(() => {
               "span",
               {
                 class: "text-[10px] font-medium text-on-surface-variant/55",
-                title: PLATFORM_NAME[favorite.source],
+                "aria-label": PLATFORM_NAME[favorite.source],
               },
               PLATFORM_SHORT_NAME[favorite.source],
             ),
@@ -437,6 +437,13 @@ watch(
   { deep: false },
 );
 
+// 移动适配：窄屏自动收起侧栏（图标条形态），宽屏展开
+// 值不变时不写，避免拖拽 resize 期间反复触发持久化
+const applyNarrowSidebar = (): void => {
+  const collapsed = window.innerWidth < 900;
+  if (collapsed !== appearance.sidebarCollapsed) appearance.sidebarCollapsed = collapsed;
+};
+
 onMounted(() => {
   if (!playlistStore.initialized) playlistStore.load();
   if (!playlistFavorites.initialized) {
@@ -445,12 +452,12 @@ onMounted(() => {
       .catch(() => toast.error(t("collection.localFavorite.loadFailed")));
   }
   void downloadStore.init();
-  // 移动适配：窄屏自动收起侧栏（图标条形态），宽屏展开
-  const applyNarrowSidebar = (): void => {
-    appearance.sidebarCollapsed = window.innerWidth < 900;
-  };
   window.addEventListener("resize", applyNarrowSidebar);
   applyNarrowSidebar();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", applyNarrowSidebar);
 });
 </script>
 

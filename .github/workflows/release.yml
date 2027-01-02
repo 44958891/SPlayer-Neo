@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要发布的标签（例如 v1.1.0-beta.1 或 v1.1.0-alpha.1）"
+        description: "要发布的标签（例如 v1.4-beta.2 或 v1.2.0-alpha.1）"
         required: true
         type: string
 
@@ -75,30 +75,35 @@ jobs:
         with:
           workspaces: ". -> target"
 
-      # 校验标签、版本和更新通道
+      # 校验公开标签、内部版本与更新通道（标签 = v + displayVersion；清单/构建元数据用内部 SemVer）
       - name: Verify release metadata
         shell: bash
         run: |
-          VERSION="$(node -p "require('./package.json').version")"
-          if [ "v$VERSION" != "$RELEASE_TAG" ]; then
-            echo "标签 $RELEASE_TAG 与 package.json 版本 v$VERSION 不一致"
+          METADATA="$(node -e '
+            const p = require("./package.json");
+            const pub = (v) => v.replace(/^(\d+\.\d+)\.0(?=-|$)/, "$1");
+            const expected = "v" + (p.displayVersion ?? pub(p.version));
+            if (p.displayVersion && p.displayVersion !== pub(p.version)) {
+              console.error("displayVersion " + p.displayVersion + " 与 version " + p.version + " 不一致");
+              process.exit(1);
+            }
+            const channel = /-alpha(?:\.|$)/.test(p.version) ? "alpha"
+              : /-beta(?:\.|$)/.test(p.version) ? "beta"
+              : /-/.test(p.version) ? null : "latest";
+            if (!channel) {
+              console.error("不支持的预发布版本格式: " + p.version);
+              process.exit(1);
+            }
+            console.log("EXPECTED_TAG=" + expected);
+            console.log("APP_VERSION=" + p.version);
+            console.log("UPDATE_CHANNEL=" + channel);
+          ')"
+          eval "$METADATA"
+          printf '%s\n' "$METADATA" >> "$GITHUB_ENV"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "标签 $RELEASE_TAG 与公开版本 $EXPECTED_TAG 不一致"
             exit 1
           fi
-          case "$VERSION" in
-            *-alpha|*-alpha.*)
-              echo "UPDATE_CHANNEL=alpha" >> "$GITHUB_ENV"
-              ;;
-            *-beta|*-beta.*)
-              echo "UPDATE_CHANNEL=beta" >> "$GITHUB_ENV"
-              ;;
-            *-*)
-              echo "不支持的预发布版本格式: $VERSION"
-              exit 1
-              ;;
-            *)
-              echo "UPDATE_CHANNEL=latest" >> "$GITHUB_ENV"
-              ;;
-          esac
 
       # Linux: 安装系统构建/打包依赖
       - name: 安装系统依赖 (Linux)
@@ -182,27 +187,31 @@ jobs:
       - name: Verify release metadata
         shell: bash
         run: |
-          VERSION="$(node -p "require('./package.json').version")"
-          if [ "v$VERSION" != "$RELEASE_TAG" ]; then
-            echo "标签 $RELEASE_TAG 与 package.json 版本 v$VERSION 不一致"
+          METADATA="$(node -e '
+            const p = require("./package.json");
+            const pub = (v) => v.replace(/^(\d+\.\d+)\.0(?=-|$)/, "$1");
+            const expected = "v" + (p.displayVersion ?? pub(p.version));
+            if (p.displayVersion && p.displayVersion !== pub(p.version)) {
+              console.error("displayVersion " + p.displayVersion + " 与 version " + p.version + " 不一致");
+              process.exit(1);
+            }
+            const channel = /-alpha(?:\.|$)/.test(p.version) ? "alpha"
+              : /-beta(?:\.|$)/.test(p.version) ? "beta"
+              : /-/.test(p.version) ? null : "latest";
+            if (!channel) {
+              console.error("不支持的预发布版本格式: " + p.version);
+              process.exit(1);
+            }
+            console.log("EXPECTED_TAG=" + expected);
+            console.log("APP_VERSION=" + p.version);
+            console.log("UPDATE_CHANNEL=" + channel);
+          ')"
+          eval "$METADATA"
+          printf '%s\n' "$METADATA" >> "$GITHUB_ENV"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "标签 $RELEASE_TAG 与公开版本 $EXPECTED_TAG 不一致"
             exit 1
           fi
-          case "$VERSION" in
-            *-alpha|*-alpha.*)
-              echo "UPDATE_CHANNEL=alpha" >> "$GITHUB_ENV"
-              ;;
-            *-beta|*-beta.*)
-              echo "UPDATE_CHANNEL=beta" >> "$GITHUB_ENV"
-              ;;
-            *-*)
-              echo "不支持的预发布版本格式: $VERSION"
-              exit 1
-              ;;
-            *)
-              echo "UPDATE_CHANNEL=latest" >> "$GITHUB_ENV"
-              ;;
-          esac
-          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v8

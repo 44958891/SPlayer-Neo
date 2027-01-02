@@ -110,6 +110,9 @@ export const defaultSystemConfig: SystemConfig = {
       cacheStreaming: false,
       sizeLimitGb: 10,
     },
+    imageEviction: {
+      enabled: true,
+    },
   },
   motionCover: {
     enabled: false,
