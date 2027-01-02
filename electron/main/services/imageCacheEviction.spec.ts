@@ -261,7 +261,7 @@ describe("maintainImageCaches 真实目录维护", () => {
   });
 
   it("符号链接跳过：不跟随也不删除", async (ctx) => {
-    const target = await mkFile(coversDir, "target.jpg", 60, 30 * DAY);
+    const target = await mkFile(root, "target.jpg", 60, 30 * DAY);
     const old = await mkFile(coversDir, "old.jpg", 60, 20 * DAY);
     const link = path.join(coversDir, "link.jpg");
     try {
